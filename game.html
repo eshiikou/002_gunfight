@@ -66,6 +66,13 @@
       backdrop-filter: blur(8px);
     }
     .stat strong { display: block; font-size: 1rem; color: #ffd177; }
+    .bonus-end {
+      border-color: #ff8296;
+      background: #612837ed;
+      font-weight: 900;
+      cursor: pointer;
+      pointer-events: auto;
+    }
     .controls {
       position: absolute;
       z-index: 2;
@@ -212,6 +219,22 @@
       cursor: pointer;
     }
     .start:active { transform: scale(.98); }
+    .mode-select { display: grid; gap: 10px; }
+    .mode-button {
+      width: 100%;
+      min-height: 56px;
+      border: 0;
+      border-radius: 15px;
+      background: #e78359;
+      color: #21131c;
+      font: inherit;
+      font-weight: 900;
+      font-size: 1.05rem;
+      cursor: pointer;
+    }
+    .mode-button.boss { background: #a875d1; }
+    .mode-button:active { transform: scale(.98); }
+    .mode-button span { display: block; margin-top: 3px; font-size: .78rem; font-weight: 600; }
     .abilities { display: grid; gap: 9px; }
     .ability {
       display: grid;
@@ -261,6 +284,7 @@
         <div class="stat">ステージ<strong id="stage">1</strong></div>
         <div class="stat">スコア<strong id="score">0</strong></div>
         <div class="stat">ライフ<strong id="health">❤️❤️❤️❤️❤️</strong></div>
+        <button class="stat bonus-end" id="bonusEnd" type="button" hidden>終了</button>
       </div>
     </header>
     <div class="boss-alert" id="bossAlert" role="status" hidden>⚠ ボスが現れた！</div>
@@ -281,8 +305,12 @@
     <section class="overlay" id="overlay">
       <div class="card">
         <h2 id="overlayTitle">うんちガンファイト</h2>
-        <p id="overlayText">茶色のうんちを操作して、カラフルな敵をやっつけよう！<br>敵の弾と体当たりに気をつけてね。</p>
-        <button class="start" id="start">ゲームスタート</button>
+        <p id="overlayText">モードを選んでゲームスタート！</p>
+        <div class="mode-select" id="modeSelect">
+          <button class="mode-button" id="normalModeStart" type="button">ノーマルモード<span>通常の敵を倒して進もう</span></button>
+          <button class="mode-button boss" id="bossModeStart" type="button">ボスモード<span>巨大なボス1体と戦い、ダメージでスコア獲得</span></button>
+        </div>
+        <button class="start" id="start" hidden>もう一度遊ぶ</button>
         <div class="abilities" id="abilities" hidden></div>
       </div>
     </section>
@@ -296,6 +324,9 @@
       const scoreText = document.querySelector("#score");
       const healthText = document.querySelector("#health");
       const stageText = document.querySelector("#stage");
+      const hintText = document.querySelector(".hint");
+      const bonusEndButton = document.querySelector("#bonusEnd");
+      const modeSelect = document.querySelector("#modeSelect");
       const keys = new Set();
       const touchDirections = new Set();
       const player = { x: 0, y: 0, radius: 19, speed: 245, health: 5, angle: -Math.PI / 2, invulnerable: 0 };
@@ -313,27 +344,27 @@
       const gameStateKey = "gunfight-session-v9";
       const abilityMaxLevel = 5;
       const baseAbilityOptions = [
-        { id: "scatter", icon: "🔱", name: "拡散うんち弾", description: "弾を扇状に3発まとめて発射" },
+        { id: "scatter", icon: "🔱", name: "拡散うんち弾", description: "レベルに応じて扇状に発射する弾が増える" },
         { id: "piercing", icon: "🪡", name: "貫通うんち弾", description: "敵をすり抜け、後ろの敵にも命中" },
         { id: "explosive", icon: "💥", name: "爆裂うんち弾", description: "命中すると近くの敵も巻き込む" },
         { id: "orbit", icon: "🪐", name: "衛星うんち", description: "周囲を回る弾が近くの敵を攻撃" },
         { id: "shield", icon: "🛡️", name: "うんちバリア", description: "敵の攻撃を防ぐシールドを獲得" },
         { id: "frost", icon: "❄️", name: "凍結オナラ", description: "敵をまとめて凍らせて動きを止める" },
-        { id: "rear", icon: "↩️", name: "後方うんち弾", description: "進行方向と反対側にも弾を発射" },
+        { id: "rear", icon: "↩️", name: "後方うんち弾", description: "レベルに応じて後方へ発射する弾が増える" },
         { id: "rapid", icon: "⚡", name: "連射強化", description: "弾の発射間隔を短くする" },
         { id: "speed", icon: "👟", name: "移動強化", description: "移動速度が上がる" },
-        { id: "cross", icon: "✚", name: "十字うんち弾", description: "左右にも弾を発射する" },
+        { id: "cross", icon: "✚", name: "十字うんち弾", description: "レベルに応じて左右へ発射する弾が増える" },
       ];
       const stageAbilityOptions = {
         3: [
-          { id: "beam", icon: "⚡", name: "貫通ビーム", description: "照準方向へ敵を貫くビームを放つ" },
+          { id: "beam", icon: "⚡", name: "貫通ビーム", description: "照準方向へ発射。レベルが上がるほど連射し、Lv.5で途切れなくなる" },
           { id: "mine", icon: "🟠", name: "ダメージ床", description: "敵にダメージを与える地雷を置く" },
-          { id: "drone", icon: "🤖", name: "おたすけドローン", description: "近くの敵を自動で攻撃する" },
+          { id: "drone", icon: "🤖", name: "おたすけドローン", description: "近くの敵を自動攻撃。レベルに応じて頻度と標的数が増える" },
         ],
         4: [
           { id: "meteor", icon: "☄️", name: "メテオ", description: "敵の周囲に隕石を落として攻撃" },
           { id: "slowfield", icon: "🌀", name: "スロー領域", description: "周囲の敵の動きを遅くする" },
-          { id: "homing", icon: "🎯", name: "追尾弾", description: "プレイヤーの弾が敵を追いかける" },
+          { id: "homing", icon: "💥", name: "散乱弾", description: "弾が命中すると周囲へ散らばる弾を放つ。レベルで数が増える" },
         ],
         5: [
           { id: "blackhole", icon: "🌌", name: "ブラックホール", description: "敵を引き寄せて継続ダメージ" },
@@ -347,7 +378,7 @@
       let experimentalScoreElapsed = 0;
       let stage = 1, kills = 0, bossKills = 0, damageTaken = 0;
       const abilityTimers = { beam: 0, mine: 0, drone: 0, meteor: 0, blackhole: 0, lightning: 0, nova: 0 };
-      let gameMode = "ready", pendingAbilityIds = [], lastSavedElapsed = 0, storageAvailable = true;
+      let gameMode = "ready", playMode = "normal", pendingAbilityIds = [], lastSavedElapsed = 0, storageAvailable = true;
       let stageTransitionTimer = null;
       let spawnSides = [];
       let running = false, previous = 0, pointer = { x: 0, y: 0, active: false };
@@ -802,12 +833,17 @@
 
       function spawnBoss() {
         const side = nextSpawnSide();
-        const margin = 42;
+        const bossMode = playMode === "boss";
+        const radius = bossMode ? 72 : 32;
+        const margin = radius + 10;
         const x = side === 0 ? -margin : side === 1 ? width + margin : Math.random() * width;
         const y = side === 2 ? -margin : side === 3 ? height + margin : 100 + Math.random() * Math.max(30, height - 220);
-        const health = 24 + Math.floor(elapsed / 45) * 8 + (stage - 1) * 10 + Math.floor(score / 500) * 2;
+        const health = bossMode
+          ? 600 + Math.floor(elapsed / 45) * 200 + (stage - 1) * 250 + Math.floor(score / 250) * 25
+          : 24 + Math.floor(elapsed / 45) * 8 + (stage - 1) * 10 + Math.floor(score / 500) * 2;
         enemies.push({
-          x, y, type: "boss", boss: true, radius: 32, speed: 30 + Math.min(elapsed * .12, 15),
+          x, y, type: "boss", boss: true, radius,
+          speed: bossMode ? 22 + Math.min(elapsed * .05, 8) : 30 + Math.min(elapsed * .12, 15),
           color: stageTheme().boss, shoot: .9, health, maxHealth: health, scoreValue: 8, frozenUntil: 0, orbitalHitUntil: 0,
         });
         bossAlert.hidden = false;
@@ -816,7 +852,7 @@
 
       function spawnMinion(summoner) {
         const aliveCount = enemies.reduce((count, enemy) => count + (enemy.dead ? 0 : 1), 0);
-        const enemyLimit = Math.min(150, 40 + Math.floor(score / 60));
+        const enemyLimit = gameMode === "bonus" ? 1200 : Math.min(220, 60 + Math.floor(score / 50));
         if (aliveCount >= enemyLimit) return;
         const angle = Math.random() * Math.PI * 2;
         const distance = summoner.radius + 22;
@@ -884,12 +920,12 @@
           && enemy.y + enemy.radius > 0 && enemy.y - enemy.radius < height;
       }
 
-      function shoot(x, y, angle, friendly, speed = friendly ? 500 : 185) {
+      function shoot(x, y, angle, friendly, speed = friendly ? 500 : 185, scatterFragment = false) {
         shots.push({
           x, y, vx: Math.cos(angle) * speed, vy: Math.sin(angle) * speed,
           friendly, life: friendly ? 2.2 : 3.6, radius: friendly ? 14 : 10,
           pierces: friendly ? abilityLevel("piercing") : 0,
-          hitEnemies: friendly ? new Set() : null,
+          hitEnemies: friendly ? new Set() : null, scatterFragment,
           ricochets: 0,
         });
       }
@@ -943,27 +979,29 @@
 
         const beamLevel = abilityLevel("stage-3-beam");
         if (beamLevel && abilityTimers.beam <= 0) {
-          const target = nearestEnemyFrom(player.x, player.y);
-          const angle = target ? Math.atan2(target.y - player.y, target.x - player.x) : player.angle;
-          fireBeam(player.x, player.y, angle, Math.hypot(width, height), "#63eaff", 12 + beamLevel * 2, true, 1 + Math.floor(beamLevel / 2));
-          abilityTimers.beam = Math.max(1.1, 4.2 - beamLevel * .45);
+          fireBeam(player.x, player.y, player.angle, Math.hypot(width, height), "#63eaff", 12 + beamLevel * 2, true, 1 + Math.floor(beamLevel / 2));
+          abilityTimers.beam = Math.max(.16, 1.05 - beamLevel * .18);
           if (!running) return;
         }
 
         const mineLevel = abilityLevel("stage-3-mine");
         if (mineLevel && abilityTimers.mine <= 0) {
           hazards.push({ type: "mine", x: player.x, y: player.y, radius: 48 + mineLevel * 5, life: 9, cooldown: .2, damage: 1 + Math.floor(mineLevel / 2), color: "#ff9d45" });
-          abilityTimers.mine = Math.max(1.8, 5.2 - mineLevel * .4);
+          abilityTimers.mine = Math.max(.75, 4 - mineLevel * .5);
         }
 
         const droneLevel = abilityLevel("stage-3-drone");
         if (droneLevel && abilityTimers.drone <= 0) {
-          const target = nearestEnemyFrom(player.x, player.y);
-          if (target) {
+          const targets = enemies
+            .filter((enemy) => !enemy.dead)
+            .sort((a, b) => Math.hypot(a.x - player.x, a.y - player.y) - Math.hypot(b.x - player.x, b.y - player.y))
+            .slice(0, Math.ceil(droneLevel / 2));
+          for (const target of targets) {
             damageEnemy(target, 1 + Math.floor(droneLevel / 3));
             burst(target.x, target.y, "#a9f4ff");
+            if (!running) break;
           }
-          abilityTimers.drone = Math.max(.55, 2.1 - droneLevel * .22);
+          abilityTimers.drone = Math.max(.4, 1.7 - droneLevel * .24);
           if (!running) return;
         }
 
@@ -972,7 +1010,7 @@
           const target = nearestEnemyFrom(player.x, player.y);
           if (target) {
             const radius = 72 + meteorLevel * 12;
-            explosions.push({ x: target.x, y: target.y, radius, life: .4 });
+            explosions.push({ x: target.x, y: target.y, radius, life: .4, duration: .4 });
             for (const enemy of enemies) {
               if (!enemy.dead && Math.hypot(enemy.x - target.x, enemy.y - target.y) < radius) {
                 damageEnemy(enemy, 1 + Math.floor(meteorLevel / 3));
@@ -980,7 +1018,7 @@
               }
             }
           }
-          abilityTimers.meteor = Math.max(1.2, 4.5 - meteorLevel * .45);
+          abilityTimers.meteor = Math.max(.7, 4 - meteorLevel * .5);
           if (!running) return;
         }
 
@@ -998,7 +1036,7 @@
           const x = target ? target.x : player.x + Math.cos(player.angle) * 150;
           const y = target ? target.y : player.y + Math.sin(player.angle) * 150;
           hazards.push({ type: "blackhole", x, y, radius: 125 + blackholeLevel * 12, life: 4.5, cooldown: .1, damage: 1 + Math.floor(blackholeLevel / 2), color: "#bb83ff" });
-          abilityTimers.blackhole = Math.max(2.5, 7 - blackholeLevel * .6);
+          abilityTimers.blackhole = Math.max(1.2, 5.5 - blackholeLevel * .6);
         }
 
         const lightningLevel = abilityLevel("stage-5-lightning");
@@ -1023,21 +1061,21 @@
             }
             if (!running) break;
           }
-          abilityTimers.lightning = Math.max(1, 4.3 - lightningLevel * .5);
+          abilityTimers.lightning = Math.max(.4, 3.3 - lightningLevel * .55);
           if (!running) return;
         }
 
         const novaLevel = abilityLevel("stage-5-nova");
         if (novaLevel && abilityTimers.nova <= 0) {
           const radius = 135 + novaLevel * 22;
-          explosions.push({ x: player.x, y: player.y, radius, life: .45 });
+          explosions.push({ x: player.x, y: player.y, radius, life: .45, duration: .45 });
           for (const enemy of enemies) {
             if (!enemy.dead && Math.hypot(enemy.x - player.x, enemy.y - player.y) < radius) {
               damageEnemy(enemy, 1 + Math.floor(novaLevel / 2));
               if (!running) break;
             }
           }
-          abilityTimers.nova = Math.max(1.4, 6 - novaLevel * .55);
+          abilityTimers.nova = Math.max(.7, 4.8 - novaLevel * .55);
           if (!running) return;
         }
       }
@@ -1134,13 +1172,16 @@
       function updateHud() {
         scoreText.textContent = String(score);
         healthText.textContent = ("❤️".repeat(Math.max(0, player.health)) || "💔") + (shieldCharges ? ` 🛡️${shieldCharges}` : "");
-        stageText.textContent = String(stage);
+        stageText.textContent = gameMode === "bonus" ? "BONUS" : playMode === "boss" ? `BOSS ${stage}` : String(stage);
+        hintText.textContent = playMode === "boss"
+          ? "ボスに与えたダメージでスコア獲得 · スコアに応じて能力解放"
+          : "WASD／矢印キーで移動 · Fキーを押し続けると毎秒100点とランダム能力";
       }
 
       function saveGameState() {
         if (!storageAvailable || gameMode === "ready") return;
         const saved = {
-          version: 9, mode: gameMode, width, height, player: { ...player },
+          version: 9, mode: gameMode, playMode, width, height, player: { ...player },
           enemies: enemies.filter((enemy) => !enemy.dead).map((enemy) => ({ ...enemy })),
           shots: shots.filter((shot) => shot.life > 0).map((shot) => ({ ...shot, hitEnemies: null })),
           particles: particles.map((particle) => ({ ...particle })),
@@ -1184,7 +1225,8 @@
           sessionStorage.removeItem(gameStateKey);
           return;
         }
-        if (!saved || ![2, 3, 4, 5, 6, 7, 8, 9].includes(saved.version) || !["playing", "upgrade", "gameover", "stage-transition", "cleared"].includes(saved.mode)
+        if (!saved || ![2, 3, 4, 5, 6, 7, 8, 9].includes(saved.version) || !["playing", "upgrade", "gameover", "stage-transition", "cleared", "bonus", "bonus-ended"].includes(saved.mode)
+          || (saved.playMode !== undefined && !["normal", "boss"].includes(saved.playMode))
           || !saved.player || !Number.isFinite(saved.player.x) || !Number.isFinite(saved.player.y)
           || !Array.isArray(saved.enemies) || !Array.isArray(saved.shots)
           || !Array.isArray(saved.particles) || !Array.isArray(saved.obstacles) || !Array.isArray(saved.explosions)
@@ -1242,16 +1284,24 @@
         nextFrostAt = Number.isFinite(saved.nextFrostAt) ? saved.nextFrostAt : Infinity;
         nextBossAt = saved.nextBossAt; shieldCharges = saved.shieldCharges; bossAlertTimer = saved.bossAlertTimer;
         gameMode = saved.mode;
+        playMode = saved.playMode === "boss" ? "boss" : "normal";
         lastSavedElapsed = elapsed;
         bossAlert.hidden = bossAlertTimer <= 0;
         updateHud();
+        modeSelect.hidden = true;
+        document.querySelector("#start").hidden = true;
+        overlay.hidden = true;
 
         if (gameMode === "stage-transition") {
           beginStageTransition(stage);
         } else if (gameMode === "upgrade") {
           showUpgradeChoices(pendingAbilityIds);
+        } else if (gameMode === "bonus") {
+          activateBonusStage();
+        } else if (gameMode === "bonus-ended") {
+          showBonusEndScreen();
         } else if (gameMode === "cleared") {
-          showClearScreen();
+          startBonusStage();
         } else if (gameMode === "gameover") {
           overlay.classList.remove("victory");
           document.querySelector("#overlayTitle").textContent = "ゲームオーバー";
@@ -1260,8 +1310,8 @@
           document.querySelector("#start").hidden = false;
           document.querySelector("#abilities").hidden = true;
           overlay.hidden = false;
-        } else if (stage === 5 && score >= 5000) {
-          showClearScreen();
+        } else if (playMode === "normal" && stage === 5 && score >= 5000) {
+          startBonusStage();
         } else {
           running = true;
           previous = performance.now();
@@ -1272,39 +1322,72 @@
 
       function damageEnemy(enemy, damage = 1) {
         if (!running || enemy.dead) return;
+        const bossModeHit = playMode === "boss" && enemy.boss;
+        const damageDealt = bossModeHit ? Math.min(damage, enemy.health) : 0;
         enemy.health -= damage;
-        if (enemy.health <= 0) {
+        if (bossModeHit) score += damageDealt;
+        const defeated = enemy.health <= 0;
+        if (defeated) {
           enemy.dead = true;
-          score += enemy.scoreValue || 1;
+          if (!bossModeHit) score += enemy.scoreValue || 1;
           kills++;
           if (enemy.boss) bossKills++;
           if (enemy.healer) player.health = Math.min(5, player.health + 1);
           burst(enemy.x, enemy.y, enemy.color);
-          updateHud();
-          if (stage === 5 && score >= 5000) {
-            showClearScreen();
-            return;
-          }
-          if (stage < 5 && score >= stage * 1000) beginStageTransition(stage + 1);
-          if (running && !keys.has("f") && hasUpgradeableAbility() && score >= nextUpgradeAt) {
-            nextUpgradeAt += upgradeInterval;
-            upgradeInterval++;
-            showUpgradeChoices();
-          }
+        }
+        const gainedScore = bossModeHit || defeated;
+        if (!gainedScore) return;
+        if (gameMode !== "bonus") updateHud();
+        if (playMode === "normal" && gameMode !== "bonus" && stage === 5 && score >= 5000) {
+          startBonusStage();
+          return;
+        }
+        if (stage < 5 && score >= stage * 1000) {
+          beginStageTransition(stage + 1);
+          return;
+        }
+        if (gameMode !== "bonus" && running && (playMode === "boss" || !keys.has("f"))
+          && hasUpgradeableAbility() && score >= nextUpgradeAt) {
+          nextUpgradeAt += upgradeInterval;
+          upgradeInterval++;
+          showUpgradeChoices();
         }
       }
 
-      function showClearScreen() {
+      function startBonusStage() {
+        if (playMode !== "normal" || gameMode === "bonus" || gameMode === "bonus-ended") return;
         maxCurrentStageAbilities();
-        running = false;
-        gameMode = "cleared";
+        gameMode = "bonus";
+        spawnTimer = 0;
+        nextBossAt = elapsed + .3;
+        activateBonusStage();
+      }
+
+      function activateBonusStage() {
+        gameMode = "bonus";
+        running = true;
+        bonusEndButton.hidden = false;
         stageTransition.hidden = true;
-        document.querySelector("#overlayTitle").textContent = "ステージ5クリア！";
+        document.querySelector("#start").hidden = true;
+        document.querySelector("#abilities").hidden = true;
+        overlay.classList.remove("victory");
+        overlay.hidden = true;
+        updateHud();
+        previous = performance.now();
+        saveGameState();
+      }
+
+      function showBonusEndScreen() {
+        running = false;
+        gameMode = "bonus-ended";
+        bonusEndButton.hidden = true;
+        modeSelect.hidden = true;
+        document.querySelector("#overlayTitle").textContent = "ボーナスステージ終了";
         const minutes = Math.floor(elapsed / 60);
         const seconds = Math.floor(elapsed % 60).toString().padStart(2, "0");
         const selectedLevels = [...abilityLevels.values()].reduce((total, level) => total + level, 0);
         document.querySelector("#overlayText").innerHTML =
-          `最終スコア: <strong>${score}</strong><br>`
+          `ボーナス終了スコア: <strong>${score}</strong><br>`
           + `撃破数: <strong>${kills}</strong>体　ボス撃破: <strong>${bossKills}</strong>体<br>`
           + `受けた攻撃: <strong>${damageTaken}</strong>回　能力レベル合計: <strong>${selectedLevels}</strong><br>`
           + `プレイ時間: <strong>${minutes}:${seconds}</strong>`;
@@ -1319,7 +1402,7 @@
       function explode(x, y, directHit) {
         const level = abilityLevel("explosive");
         const radius = 58 + (level - 1) * 16;
-        explosions.push({ x, y, radius, life: .35 });
+        explosions.push({ x, y, radius, life: .35, duration: .35 });
         burst(x, y, "#ffd177");
         for (const enemy of enemies) {
           if (enemy !== directHit && !enemy.dead && Math.hypot(x - enemy.x, y - enemy.y) < radius) {
@@ -1341,7 +1424,7 @@
 
       function update(dt) {
         elapsed += dt;
-        if (keys.has("f")) {
+        if (keys.has("f") && playMode === "normal" && gameMode !== "bonus") {
           experimentalScoreElapsed += dt;
           while (experimentalScoreElapsed >= 1) {
             experimentalScoreElapsed -= 1;
@@ -1349,7 +1432,7 @@
             grantRandomAbility();
             updateHud();
             if (stage === 5 && score >= 5000) {
-              showClearScreen();
+              startBonusStage();
               return;
             }
             if (stage < 5 && score >= stage * 1000) {
@@ -1363,16 +1446,26 @@
         spawnTimer -= dt;
         if (spawnTimer <= 0) {
           const aliveCount = enemies.reduce((count, enemy) => count + (enemy.dead ? 0 : 1), 0);
-          const enemyLimit = Math.min(150, 40 + Math.floor(score / 60));
-          const waveSize = Math.min(18, 1 + Math.floor(score / 350));
-          for (let index = 0; index < Math.min(waveSize, enemyLimit - aliveCount); index++) spawnEnemy();
-          spawnTimer = Math.max(.4, 1.2 - score / 6500);
+          if (gameMode === "bonus") {
+            const bonusWaveSize = Math.min(120, Math.max(0, 1200 - aliveCount));
+            for (let index = 0; index < bonusWaveSize; index++) spawnEnemy();
+            spawnTimer = .1;
+          } else if (playMode === "normal") {
+            const enemyLimit = Math.min(220, 60 + Math.floor(score / 50));
+            const waveSize = Math.min(22, 2 + Math.floor(score / 300));
+            for (let index = 0; index < Math.min(waveSize, enemyLimit - aliveCount); index++) spawnEnemy();
+            spawnTimer = Math.max(.45, 1.05 - score / 9000);
+          }
         }
         const activeBosses = enemies.reduce((count, enemy) => count + (enemy.boss && !enemy.dead ? 1 : 0), 0);
-        const bossLimit = Math.min(5, 1 + Math.floor(score / 1000));
+        const bossLimit = playMode === "boss" ? 1 : Math.min(5, 1 + Math.floor(score / 1000));
         if (elapsed >= nextBossAt) {
           if (activeBosses < bossLimit) spawnBoss();
-          nextBossAt += Math.max(7, 42 - stage * 6 - Math.floor(score / 250));
+          if (playMode === "boss") {
+            nextBossAt = elapsed + Math.max(2, 10 - stage * 1.5 - score / 2000);
+          } else {
+            nextBossAt += Math.max(7, 42 - stage * 6 - Math.floor(score / 250));
+          }
         }
         if (bossAlertTimer > 0) {
           bossAlertTimer -= dt;
@@ -1384,7 +1477,7 @@
             enemy.frozenUntil = elapsed + 1.5 + frostLevel * .35;
             burst(enemy.x, enemy.y, "#9cecff");
           }
-          nextFrostAt = elapsed + Math.max(6, 10 - frostLevel);
+          nextFrostAt = elapsed + Math.max(2, 8 - frostLevel);
         }
         for (const enemy of enemies) {
           if (enemy.dead) continue;
@@ -1448,7 +1541,7 @@
         shootTimer -= dt;
         if (shootTimer <= 0) {
           const scatterLevel = abilityLevel("scatter");
-          const bulletCount = scatterLevel ? Math.min(3 + (scatterLevel - 1) * 2, 7) : 1;
+          const bulletCount = scatterLevel ? Math.min(3 + (scatterLevel - 1) * 2, 11) : 1;
           for (let index = 0; index < bulletCount; index++) {
             const offset = (index - (bulletCount - 1) / 2) * .16;
             const angle = player.angle + offset;
@@ -1456,16 +1549,23 @@
           }
           const rearLevel = abilityLevel("rear");
           if (rearLevel) {
-            for (let index = 0; index < Math.min(rearLevel, 3); index++) {
-              const spread = (index - (Math.min(rearLevel, 3) - 1) / 2) * .14;
+            const rearShotCount = Math.min(rearLevel, 5);
+            for (let index = 0; index < rearShotCount; index++) {
+              const spread = (index - (rearShotCount - 1) / 2) * .14;
               const angle = player.angle + Math.PI + spread;
               shoot(player.x + Math.cos(angle) * 22, player.y + Math.sin(angle) * 22, angle, true);
             }
           }
           const crossLevel = abilityLevel("cross");
           if (crossLevel) {
-            shoot(player.x + Math.cos(player.angle + Math.PI / 2) * 22, player.y + Math.sin(player.angle + Math.PI / 2) * 22, player.angle + Math.PI / 2, true);
-            shoot(player.x + Math.cos(player.angle - Math.PI / 2) * 22, player.y + Math.sin(player.angle - Math.PI / 2) * 22, player.angle - Math.PI / 2, true);
+            const crossShotCount = Math.min(crossLevel, 5);
+            for (let index = 0; index < crossShotCount; index++) {
+              const spread = (index - (crossShotCount - 1) / 2) * .14;
+              for (const side of [-1, 1]) {
+                const angle = player.angle + side * Math.PI / 2 + spread;
+                shoot(player.x + Math.cos(angle) * 22, player.y + Math.sin(angle) * 22, angle, true);
+              }
+            }
           }
           const rapidLevel = abilityLevel("rapid");
           shootTimer = Math.max(.08, .19 - rapidLevel * .022);
@@ -1477,7 +1577,10 @@
           if (enemy.frozenUntil <= elapsed) {
             const retreat = enemy.type === "sniper" && distance < 210;
             const chargingBeam = enemy.type === "beam" && enemy.beamCharge;
-            if (!chargingBeam && (distance > (enemy.type === "sniper" ? 260 : 50) || retreat)) {
+            const stopDistance = enemy.boss && playMode === "boss"
+              ? enemy.radius + player.radius + 10
+              : enemy.type === "sniper" ? 260 : 50;
+            if (!chargingBeam && (distance > stopDistance || retreat)) {
               const direction = retreat ? -1 : 1;
               const moveAngle = enemy.type === "weaver" ? angle + Math.sin(elapsed * 3 + enemy.x) * .65 : angle;
               const buffMultiplier = enemy.buffedUntil > elapsed ? 1.4 : 1;
@@ -1519,18 +1622,6 @@
           if (!running) break;
         }
         for (const shot of shots) {
-          if (shot.friendly && abilityLevel("stage-4-homing") > 0) {
-            const target = nearestEnemyFrom(shot.x, shot.y);
-            if (target) {
-              const speed = Math.hypot(shot.vx, shot.vy);
-              const currentAngle = Math.atan2(shot.vy, shot.vx);
-              const targetAngle = Math.atan2(target.y - shot.y, target.x - shot.x);
-              const angleDelta = Math.atan2(Math.sin(targetAngle - currentAngle), Math.cos(targetAngle - currentAngle));
-              const turn = Math.max(-2.2 * dt, Math.min(2.2 * dt, angleDelta));
-              shot.vx = Math.cos(currentAngle + turn) * speed;
-              shot.vy = Math.sin(currentAngle + turn) * speed;
-            }
-          }
           const previousX = shot.x;
           const previousY = shot.y;
           shot.x += shot.vx * dt;
@@ -1614,6 +1705,24 @@
                 for (const enemy of cell) {
                   if (!enemy.dead && !shot.hitEnemies.has(enemy) && Math.hypot(shot.x - enemy.x, shot.y - enemy.y) < shot.radius + enemy.radius) {
                     shot.hitEnemies.add(enemy);
+                    const scatterLevel = abilityLevel("stage-4-homing");
+                    if (scatterLevel && !shot.scatterFragment) {
+                      const fragmentCount = 3 + scatterLevel;
+                      const startAngle = Math.random() * Math.PI * 2;
+                      const speed = Math.max(220, Math.hypot(shot.vx, shot.vy) * .8);
+                      const distance = enemy.radius + shot.radius + 3;
+                      for (let index = 0; index < fragmentCount; index++) {
+                        const angle = startAngle + Math.PI * 2 * index / fragmentCount;
+                        shoot(
+                          enemy.x + Math.cos(angle) * distance,
+                          enemy.y + Math.sin(angle) * distance,
+                          angle,
+                          true,
+                          speed,
+                          true,
+                        );
+                      }
+                    }
                     damageEnemy(enemy, shot.damage || 1);
                     if (abilityLevel("explosive") && running) explode(enemy.x, enemy.y, enemy);
                     if (shot.pierces > 0 && running) {
@@ -1650,6 +1759,10 @@
       }
 
       function hurtPlayer() {
+        if (gameMode === "bonus") {
+          player.invulnerable = .3;
+          return;
+        }
         damageTaken++;
         if (shieldCharges > 0) {
           shieldCharges--;
@@ -1664,6 +1777,7 @@
         if (player.health <= 0) {
           running = false;
           gameMode = "gameover";
+          modeSelect.hidden = true;
           document.querySelector("#overlayTitle").textContent = "ゲームオーバー";
           document.querySelector("#overlayText").innerHTML = `スコア: <strong>${score}</strong><br>もう一度チャレンジしよう！`;
           document.querySelector("#start").textContent = "もう一度遊ぶ";
@@ -1677,6 +1791,7 @@
       function showUpgradeChoices(restoreIds = null) {
         running = false;
         gameMode = "upgrade";
+        modeSelect.hidden = true;
         document.querySelector("#overlayTitle").textContent = "能力アップ！";
         document.querySelector("#overlayText").textContent = `${score}撃破ポイント！能力を1つ選ぼう。`;
         document.querySelector("#start").hidden = true;
@@ -1811,8 +1926,9 @@
           ctx.restore();
         }
         for (const explosion of explosions) {
-          const progress = 1 - explosion.life / .35;
-          ctx.strokeStyle = `rgba(255, 209, 119, ${explosion.life / .35})`;
+          const duration = explosion.duration || .35;
+          const progress = Math.max(0, Math.min(1, 1 - explosion.life / duration));
+          ctx.strokeStyle = `rgba(255, 209, 119, ${Math.min(1, explosion.life / duration)})`;
           ctx.lineWidth = 5;
           ctx.beginPath();
           ctx.arc(explosion.x, explosion.y, explosion.radius * progress, 0, Math.PI * 2);
@@ -1867,9 +1983,35 @@
         requestAnimationFrame(frame);
       }
 
-      document.querySelector("#start").addEventListener("click", () => {
+      function showModeSelection() {
+        running = false;
+        keys.clear();
+        touchDirections.clear();
+        gameMode = "ready";
+        playMode = "normal";
+        modeSelect.hidden = false;
+        bonusEndButton.hidden = true;
+        document.querySelector("#start").hidden = true;
+        document.querySelector("#abilities").hidden = true;
+        stageTransition.hidden = true;
+        overlay.classList.remove("victory");
+        document.querySelector("#overlayTitle").textContent = "うんちガンファイト";
+        document.querySelector("#overlayText").textContent = "モードを選んでゲームスタート！";
+        overlay.hidden = false;
+        updateHud();
+        try {
+          for (const key of [gameStateKey, "gunfight-session-v8", "gunfight-session-v7"]) sessionStorage.removeItem(key);
+        } catch (error) {
+          storageAvailable = false;
+          console.error("Unable to clear saved game progress.", error);
+        }
+      }
+
+      function startGame(selectedMode) {
         if (stageTransitionTimer !== null) clearTimeout(stageTransitionTimer);
         stageTransitionTimer = null;
+        keys.clear();
+        touchDirections.clear();
         enemies.length = 0; shots.length = 0; particles.length = 0; explosions.length = 0;
         beams.length = 0; hazards.length = 0;
         obstacles.length = 0;
@@ -1884,20 +2026,29 @@
         nextUpgradeAt = 5;
         upgradeInterval = 5;
         stage = 1;
-        gameMode = "playing"; pendingAbilityIds = []; spawnSides = []; lastSavedElapsed = 0;
+        gameMode = "playing"; playMode = selectedMode; pendingAbilityIds = []; spawnSides = []; lastSavedElapsed = 0;
+        nextBossAt = selectedMode === "boss" ? 0 : 25;
+        bonusEndButton.hidden = true;
+        modeSelect.hidden = true;
         player.health = 5; player.speed = 245; player.invulnerable = 0; player.x = width / 2; player.y = height * .58;
         player.angle = -Math.PI / 2; pointer.active = false;
         createObstacles();
         updateHud();
         document.querySelector("#overlayTitle").textContent = "うんちガンファイト";
-        document.querySelector("#overlayText").innerHTML = "茶色のうんちを操作して、カラフルな敵をやっつけよう！<br>敵の弾と体当たりに気をつけてね。";
+        document.querySelector("#overlayText").textContent = selectedMode === "boss"
+          ? "巨大なボス1体と戦います。与えたダメージでスコアを獲得し、能力を解放しよう！"
+          : "茶色のうんちを操作して、カラフルな敵をやっつけよう！敵の弾と体当たりに気をつけてね。";
         overlay.classList.remove("victory");
-        document.querySelector("#start").textContent = "ゲームスタート";
-        document.querySelector("#start").hidden = false;
+        document.querySelector("#start").hidden = true;
         document.querySelector("#abilities").hidden = true;
         overlay.hidden = true; running = true; previous = performance.now();
         saveGameState();
-      });
+      }
+
+      bonusEndButton.addEventListener("click", showBonusEndScreen);
+      document.querySelector("#normalModeStart").addEventListener("click", () => startGame("normal"));
+      document.querySelector("#bossModeStart").addEventListener("click", () => startGame("boss"));
+      document.querySelector("#start").addEventListener("click", showModeSelection);
       window.addEventListener("keydown", (event) => {
         const key = event.key.toLowerCase();
         if (["arrowup", "arrowdown", "arrowleft", "arrowright", " "].includes(key)) event.preventDefault();
