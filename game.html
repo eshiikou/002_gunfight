@@ -40,6 +40,21 @@
     .title { margin: 0; font-size: clamp(1.05rem, 3.5vw, 1.7rem); text-shadow: 0 2px 12px #000; }
     .hint { margin: 4px 0 0; color: #c7b9ce; font-size: clamp(.68rem, 1.8vw, .83rem); }
     .stats { display: flex; gap: 8px; flex-wrap: wrap; justify-content: flex-end; }
+    .boss-alert {
+      position: absolute;
+      top: clamp(68px, 11vh, 98px);
+      left: 50%;
+      z-index: 1;
+      padding: 8px 15px;
+      border: 1px solid #ffd177;
+      border-radius: 999px;
+      background: #4c2934e8;
+      color: #ffd177;
+      font-weight: 900;
+      transform: translateX(-50%);
+      pointer-events: none;
+      white-space: nowrap;
+    }
     .stat {
       min-width: 78px;
       padding: 8px 12px;
@@ -189,6 +204,7 @@
         <div class="stat">ライフ<strong id="health">❤️❤️❤️❤️❤️</strong></div>
       </div>
     </header>
+    <div class="boss-alert" id="bossAlert" role="status" hidden>⚠ ボスが現れた！</div>
     <div class="controls" aria-label="タッチ操作">
       <div class="pad">
         <button class="control up" data-dir="up" aria-label="上へ">▲</button>
@@ -226,6 +242,7 @@
       const particles = [];
       const obstacles = [];
       const explosions = [];
+      const bossAlert = document.querySelector("#bossAlert");
       const abilityOptions = [
         { id: "scatter", icon: "🔱", name: "拡散うんち弾", description: "弾を扇状に3発まとめて発射" },
         { id: "piercing", icon: "🪡", name: "貫通うんち弾", description: "敵をすり抜け、後ろの敵にも命中" },
@@ -235,7 +252,7 @@
         { id: "frost", icon: "❄️", name: "凍結オナラ", description: "敵をまとめて凍らせて動きを止める" },
       ];
       let width = 0, height = 0, score = 0, elapsed = 0, spawnTimer = 0, shootTimer = 0;
-      let nextUpgradeAt = 5, nextFrostAt = Infinity, shieldCharges = 0;
+      let nextUpgradeAt = 5, nextFrostAt = Infinity, nextBossAt = 25, shieldCharges = 0, bossAlertTimer = 0;
       let running = false, previous = 0, pointer = { x: 0, y: 0, active: false };
       let activeAimPointerId = null;
 
@@ -266,19 +283,31 @@
       }
 
       function hitsObstacle(x, y, radius) {
-        return obstacles.some((obstacle) => Math.hypot(x - obstacle.x, y - obstacle.y) < radius + obstacle.radius);
+        return obstacles.some((obstacle) => {
+          const dx = Math.max(Math.abs(x - obstacle.x) - obstacle.width / 2, 0);
+          const dy = Math.max(Math.abs(y - obstacle.y) - obstacle.height / 2, 0);
+          return Math.hypot(dx, dy) < radius;
+        });
       }
 
       function createObstacles() {
         obstacles.length = 0;
         const count = Math.min(12, Math.max(6, Math.round(width / 150)));
         for (let attempt = 0; attempt < count * 50 && obstacles.length < count; attempt++) {
-          const radius = 19 + Math.random() * 10;
-          const x = radius + 24 + Math.random() * Math.max(1, width - radius * 2 - 48);
-          const y = 112 + Math.random() * Math.max(1, height - 232);
+          const horizontal = Math.random() < .5;
+          const length = 44 + Math.random() * 22;
+          const wallWidth = horizontal ? length : 12;
+          const wallHeight = horizontal ? 12 : length;
+          const x = wallWidth / 2 + 20 + Math.random() * Math.max(1, width - wallWidth - 40);
+          const y = 112 + wallHeight / 2 + Math.random() * Math.max(1, height - wallHeight - 232);
           const spawnDistance = Math.hypot(x - width / 2, y - height * .58);
-          if (spawnDistance < radius + 100 || hitsObstacle(x, y, radius + 22)) continue;
-          obstacles.push({ x, y, radius });
+          const spawnClearance = Math.hypot(wallWidth, wallHeight) / 2 + 85;
+          const overlapsAnotherWall = obstacles.some((obstacle) =>
+            Math.abs(x - obstacle.x) < (wallWidth + obstacle.width) / 2 + 20
+            && Math.abs(y - obstacle.y) < (wallHeight + obstacle.height) / 2 + 20
+          );
+          if (spawnDistance < spawnClearance || overlapsAnotherWall) continue;
+          obstacles.push({ x, y, width: wallWidth, height: wallHeight });
         }
       }
 
@@ -309,6 +338,8 @@
       }
 
       function drawObstacle(obstacle) {
+        const left = obstacle.x - obstacle.width / 2;
+        const top = obstacle.y - obstacle.height / 2;
         ctx.save();
         ctx.shadowColor = "#08060b";
         ctx.shadowBlur = 12;
@@ -316,22 +347,19 @@
         ctx.fillStyle = "#595260";
         ctx.strokeStyle = "#928a99";
         ctx.lineWidth = 2;
-        ctx.beginPath();
-        ctx.arc(obstacle.x, obstacle.y, obstacle.radius, 0, Math.PI * 2);
-        ctx.fill();
+        ctx.fillRect(left, top, obstacle.width, obstacle.height);
         ctx.shadowColor = "transparent";
-        ctx.stroke();
-        ctx.fillStyle = "#746d7b";
-        ctx.beginPath();
-        ctx.ellipse(obstacle.x - obstacle.radius * .2, obstacle.y - obstacle.radius * .22, obstacle.radius * .42, obstacle.radius * .24, -.45, 0, Math.PI * 2);
-        ctx.fill();
-        ctx.strokeStyle = "#39343e";
-        ctx.lineWidth = 2;
-        ctx.beginPath();
-        ctx.moveTo(obstacle.x + obstacle.radius * .08, obstacle.y - obstacle.radius * .18);
-        ctx.lineTo(obstacle.x - obstacle.radius * .08, obstacle.y + obstacle.radius * .14);
-        ctx.lineTo(obstacle.x + obstacle.radius * .18, obstacle.y + obstacle.radius * .34);
-        ctx.stroke();
+        ctx.strokeRect(left, top, obstacle.width, obstacle.height);
+        ctx.fillStyle = "#77717f";
+        ctx.fillRect(left + 3, top + 2, Math.max(1, obstacle.width - 6), 2);
+        ctx.fillStyle = "#38343f";
+        if (obstacle.width > obstacle.height) {
+          ctx.fillRect(left + 8, top + 4, 3, obstacle.height - 7);
+          ctx.fillRect(left + obstacle.width - 11, top + 4, 3, obstacle.height - 7);
+        } else {
+          ctx.fillRect(left + 4, top + 6, obstacle.width - 7, 3);
+          ctx.fillRect(left + 4, top + obstacle.height - 9, obstacle.width - 7, 3);
+        }
         ctx.restore();
       }
 
@@ -340,7 +368,40 @@
         const margin = 28;
         const x = side === 0 ? -margin : side === 1 ? width + margin : Math.random() * width;
         const y = side === 2 ? -margin : side === 3 ? height + margin : 95 + Math.random() * Math.max(30, height - 210);
-        enemies.push({ x, y, radius: 15 + Math.random() * 5, speed: 40 + Math.min(elapsed * 1.1, 45), color: ["#e76f80", "#7c9cf0", "#9bcb73", "#c07be0"][Math.floor(Math.random() * 4)], shoot: 1.1 + Math.random() * 1.7, health: 2, frozenUntil: 0, orbitalHitUntil: 0 });
+        enemies.push({ x, y, radius: 15 + Math.random() * 5, speed: 40 + Math.min(elapsed * .65, 55), color: ["#e76f80", "#7c9cf0", "#9bcb73", "#c07be0"][Math.floor(Math.random() * 4)], shoot: 1.1 + Math.random() * 1.7, health: 2, frozenUntil: 0, orbitalHitUntil: 0 });
+      }
+
+      function spawnBoss() {
+        const side = Math.floor(Math.random() * 4);
+        const margin = 42;
+        const x = side === 0 ? -margin : side === 1 ? width + margin : Math.random() * width;
+        const y = side === 2 ? -margin : side === 3 ? height + margin : 100 + Math.random() * Math.max(30, height - 220);
+        const health = 24 + Math.floor(elapsed / 45) * 8;
+        enemies.push({
+          x, y, boss: true, radius: 32, speed: 30 + Math.min(elapsed * .12, 15),
+          color: "#d49a46", shoot: .9, health, maxHealth: health, frozenUntil: 0, orbitalHitUntil: 0,
+        });
+        bossAlert.hidden = false;
+        bossAlertTimer = 3.5;
+      }
+
+      function drawEnemy(enemy) {
+        const color = enemy.frozenUntil > elapsed ? "#75d5f7" : enemy.color;
+        drawPoop(enemy.x, enemy.y, enemy.radius, color, Math.atan2(player.y - enemy.y, player.x - enemy.x), false);
+        if (!enemy.boss) return;
+        const barWidth = enemy.radius * 2;
+        const barY = enemy.y - enemy.radius - 17;
+        ctx.fillStyle = "#30212a";
+        ctx.fillRect(enemy.x - barWidth / 2, barY, barWidth, 7);
+        ctx.fillStyle = "#f05e69";
+        ctx.fillRect(enemy.x - barWidth / 2, barY, barWidth * Math.max(0, enemy.health / enemy.maxHealth), 7);
+        ctx.strokeStyle = "#ffd177";
+        ctx.lineWidth = 1.5;
+        ctx.strokeRect(enemy.x - barWidth / 2, barY, barWidth, 7);
+        ctx.fillStyle = "#ffd177";
+        ctx.font = "900 11px sans-serif";
+        ctx.textAlign = "center";
+        ctx.fillText("BOSS", enemy.x, barY - 4);
       }
 
       function shoot(x, y, angle, friendly) {
@@ -407,8 +468,17 @@
         elapsed += dt;
         spawnTimer -= dt;
         if (spawnTimer <= 0) {
-          spawnEnemy();
-          spawnTimer = Math.max(.42, 1.55 - elapsed * .009);
+          const waveSize = Math.min(2, 1 + Math.floor(elapsed / 45));
+          for (let index = 0; index < waveSize; index++) spawnEnemy();
+          spawnTimer = Math.max(.45, 1.5 - elapsed * .0085);
+        }
+        if (elapsed >= nextBossAt && !enemies.some((enemy) => enemy.boss && !enemy.dead)) {
+          spawnBoss();
+          nextBossAt += 45;
+        }
+        if (bossAlertTimer > 0) {
+          bossAlertTimer -= dt;
+          if (bossAlertTimer <= 0) bossAlert.hidden = true;
         }
         const frostLevel = abilityLevel("frost");
         if (frostLevel && elapsed >= nextFrostAt) {
@@ -469,8 +539,13 @@
             }
             enemy.shoot -= dt;
             if (enemy.shoot <= 0 && distance < Math.min(width, height) * .8) {
-              shoot(enemy.x, enemy.y, angle, false);
-              enemy.shoot = 1.6 + Math.random() * 1.2;
+              if (enemy.boss) {
+                for (const offset of [-.24, 0, .24]) shoot(enemy.x, enemy.y, angle + offset, false);
+                enemy.shoot = .85 + Math.random() * .3;
+              } else {
+                shoot(enemy.x, enemy.y, angle, false);
+                enemy.shoot = 1.6 + Math.random() * 1.2;
+              }
             }
           }
           if (distance < player.radius + enemy.radius && player.invulnerable <= 0) hurtPlayer();
@@ -478,7 +553,7 @@
         }
         for (const shot of shots) {
           shot.x += shot.vx * dt; shot.y += shot.vy * dt; shot.life -= dt;
-          if (obstacles.some((obstacle) => Math.hypot(shot.x - obstacle.x, shot.y - obstacle.y) < shot.radius + obstacle.radius)) {
+          if (hitsObstacle(shot.x, shot.y, shot.radius)) {
             shot.life = 0;
           }
           if (shot.life <= 0) continue;
@@ -596,11 +671,7 @@
         for (const shot of shots) {
           drawPoop(shot.x, shot.y, shot.radius, shot.friendly ? "#b97d49" : "#ff7487", Math.atan2(shot.vy, shot.vx), false);
         }
-        for (const enemy of enemies) {
-          if (!enemy.dead) {
-            drawPoop(enemy.x, enemy.y, enemy.radius, enemy.frozenUntil > elapsed ? "#75d5f7" : enemy.color, Math.atan2(player.y - enemy.y, player.x - enemy.x), false);
-          }
-        }
+        for (const enemy of enemies) if (!enemy.dead) drawEnemy(enemy);
         for (const orbital of getOrbitalPositions()) drawPoop(orbital.x, orbital.y, 9, "#d5a35d", elapsed * 1.8, false);
         for (const particle of particles) {
           ctx.globalAlpha = Math.max(0, particle.life * 1.5);
@@ -624,7 +695,8 @@
         enemies.length = 0; shots.length = 0; particles.length = 0; explosions.length = 0;
         obstacles.length = 0;
         abilityLevels.clear();
-        shieldCharges = 0; nextFrostAt = Infinity;
+        shieldCharges = 0; nextFrostAt = Infinity; nextBossAt = 25; bossAlertTimer = 0;
+        bossAlert.hidden = true;
         score = 0; elapsed = 0; spawnTimer = 0; shootTimer = 0;
         nextUpgradeAt = 5;
         player.health = 5; player.speed = 245; player.invulnerable = 0; player.x = width / 2; player.y = height * .58;
