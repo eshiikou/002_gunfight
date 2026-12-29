@@ -205,20 +205,7 @@
         <h2 id="overlayTitle">うんちガンファイト</h2>
         <p id="overlayText">茶色のうんちを操作して、カラフルな敵をやっつけよう！<br>敵の弾と体当たりに気をつけてね。</p>
         <button class="start" id="start">ゲームスタート</button>
-        <div class="abilities" id="abilities" hidden>
-          <button class="ability" data-upgrade="rapid">
-            <strong>⚡ 連射アップ</strong>
-            <span>弾の発射間隔が短くなる</span>
-          </button>
-          <button class="ability" data-upgrade="large">
-            <strong>💩 特大うんち弾</strong>
-            <span>自分の弾がさらに大きくなる</span>
-          </button>
-          <button class="ability" data-upgrade="speed">
-            <strong>👟 高速移動</strong>
-            <span>移動速度が上がる</span>
-          </button>
-        </div>
+        <div class="abilities" id="abilities" hidden></div>
       </div>
     </section>
   </main>
@@ -233,20 +220,37 @@
       const keys = new Set();
       const touchDirections = new Set();
       const player = { x: 0, y: 0, radius: 19, speed: 245, health: 5, angle: -Math.PI / 2, invulnerable: 0 };
-      const upgrades = { shotInterval: .19, projectileRadius: 10 };
+      const abilityLevels = new Map();
       const enemies = [];
       const shots = [];
       const particles = [];
+      const obstacles = [];
+      const explosions = [];
+      const abilityOptions = [
+        { id: "scatter", icon: "🔱", name: "拡散うんち弾", description: "弾を扇状に3発まとめて発射" },
+        { id: "piercing", icon: "🪡", name: "貫通うんち弾", description: "敵をすり抜け、後ろの敵にも命中" },
+        { id: "explosive", icon: "💥", name: "爆裂うんち弾", description: "命中すると近くの敵も巻き込む" },
+        { id: "orbit", icon: "🪐", name: "衛星うんち", description: "周囲を回る弾が近くの敵を攻撃" },
+        { id: "shield", icon: "🛡️", name: "うんちバリア", description: "敵の攻撃を防ぐシールドを獲得" },
+        { id: "frost", icon: "❄️", name: "凍結オナラ", description: "敵をまとめて凍らせて動きを止める" },
+      ];
       let width = 0, height = 0, score = 0, elapsed = 0, spawnTimer = 0, shootTimer = 0;
-      let nextUpgradeAt = 5;
+      let nextUpgradeAt = 5, nextFrostAt = Infinity, shieldCharges = 0;
       let running = false, previous = 0, pointer = { x: 0, y: 0, active: false };
       let activeAimPointerId = null;
 
       function resize() {
         const bounds = game.getBoundingClientRect();
         const ratio = Math.min(window.devicePixelRatio || 1, 2);
+        const previousWidth = width, previousHeight = height;
         width = bounds.width;
         height = bounds.height;
+        if (previousWidth && previousHeight) {
+          for (const obstacle of obstacles) {
+            obstacle.x *= width / previousWidth;
+            obstacle.y *= height / previousHeight;
+          }
+        }
         canvas.width = Math.round(width * ratio);
         canvas.height = Math.round(height * ratio);
         ctx.setTransform(ratio, 0, 0, ratio, 0, 0);
@@ -256,6 +260,27 @@
       }
       new ResizeObserver(resize).observe(game);
       resize();
+
+      function abilityLevel(id) {
+        return abilityLevels.get(id) || 0;
+      }
+
+      function hitsObstacle(x, y, radius) {
+        return obstacles.some((obstacle) => Math.hypot(x - obstacle.x, y - obstacle.y) < radius + obstacle.radius);
+      }
+
+      function createObstacles() {
+        obstacles.length = 0;
+        const count = Math.min(12, Math.max(6, Math.round(width / 150)));
+        for (let attempt = 0; attempt < count * 50 && obstacles.length < count; attempt++) {
+          const radius = 19 + Math.random() * 10;
+          const x = radius + 24 + Math.random() * Math.max(1, width - radius * 2 - 48);
+          const y = 112 + Math.random() * Math.max(1, height - 232);
+          const spawnDistance = Math.hypot(x - width / 2, y - height * .58);
+          if (spawnDistance < radius + 100 || hitsObstacle(x, y, radius + 22)) continue;
+          obstacles.push({ x, y, radius });
+        }
+      }
 
       function drawPoop(x, y, radius, color, angle, isPlayer) {
         ctx.save();
@@ -283,17 +308,49 @@
         ctx.restore();
       }
 
+      function drawObstacle(obstacle) {
+        ctx.save();
+        ctx.shadowColor = "#08060b";
+        ctx.shadowBlur = 12;
+        ctx.shadowOffsetY = 5;
+        ctx.fillStyle = "#595260";
+        ctx.strokeStyle = "#928a99";
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.arc(obstacle.x, obstacle.y, obstacle.radius, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.shadowColor = "transparent";
+        ctx.stroke();
+        ctx.fillStyle = "#746d7b";
+        ctx.beginPath();
+        ctx.ellipse(obstacle.x - obstacle.radius * .2, obstacle.y - obstacle.radius * .22, obstacle.radius * .42, obstacle.radius * .24, -.45, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.strokeStyle = "#39343e";
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.moveTo(obstacle.x + obstacle.radius * .08, obstacle.y - obstacle.radius * .18);
+        ctx.lineTo(obstacle.x - obstacle.radius * .08, obstacle.y + obstacle.radius * .14);
+        ctx.lineTo(obstacle.x + obstacle.radius * .18, obstacle.y + obstacle.radius * .34);
+        ctx.stroke();
+        ctx.restore();
+      }
+
       function spawnEnemy() {
         const side = Math.floor(Math.random() * 4);
         const margin = 28;
         const x = side === 0 ? -margin : side === 1 ? width + margin : Math.random() * width;
         const y = side === 2 ? -margin : side === 3 ? height + margin : 95 + Math.random() * Math.max(30, height - 210);
-        enemies.push({ x, y, radius: 15 + Math.random() * 5, speed: 40 + Math.min(elapsed * 1.1, 45), color: ["#e76f80", "#7c9cf0", "#9bcb73", "#c07be0"][Math.floor(Math.random() * 4)], shoot: 1.1 + Math.random() * 1.7, health: 2 });
+        enemies.push({ x, y, radius: 15 + Math.random() * 5, speed: 40 + Math.min(elapsed * 1.1, 45), color: ["#e76f80", "#7c9cf0", "#9bcb73", "#c07be0"][Math.floor(Math.random() * 4)], shoot: 1.1 + Math.random() * 1.7, health: 2, frozenUntil: 0, orbitalHitUntil: 0 });
       }
 
       function shoot(x, y, angle, friendly) {
         const speed = friendly ? 500 : 185;
-        shots.push({ x, y, vx: Math.cos(angle) * speed, vy: Math.sin(angle) * speed, friendly, life: 2.2, radius: friendly ? upgrades.projectileRadius : 6 });
+        shots.push({
+          x, y, vx: Math.cos(angle) * speed, vy: Math.sin(angle) * speed,
+          friendly, life: 2.2, radius: friendly ? 14 : 10,
+          pierces: friendly ? abilityLevel("piercing") : 0,
+          hitEnemies: friendly ? new Set() : null,
+        });
       }
 
       function burst(x, y, color) {
@@ -303,12 +360,63 @@
         }
       }
 
+      function updateHud() {
+        scoreText.textContent = String(score);
+        healthText.textContent = ("❤️".repeat(Math.max(0, player.health)) || "💔") + (shieldCharges ? ` 🛡️${shieldCharges}` : "");
+      }
+
+      function damageEnemy(enemy) {
+        if (enemy.dead) return;
+        enemy.health--;
+        if (enemy.health <= 0) {
+          enemy.dead = true;
+          score++;
+          burst(enemy.x, enemy.y, enemy.color);
+          updateHud();
+          if (running && score >= nextUpgradeAt) {
+            nextUpgradeAt += 5;
+            showUpgradeChoices();
+          }
+        }
+      }
+
+      function explode(x, y, directHit) {
+        const level = abilityLevel("explosive");
+        const radius = 58 + (level - 1) * 16;
+        explosions.push({ x, y, radius, life: .35 });
+        burst(x, y, "#ffd177");
+        for (const enemy of enemies) {
+          if (enemy !== directHit && !enemy.dead && Math.hypot(x - enemy.x, y - enemy.y) < radius) {
+            damageEnemy(enemy);
+            if (!running) break;
+          }
+        }
+      }
+
+      function getOrbitalPositions() {
+        const level = abilityLevel("orbit");
+        if (!level) return [];
+        const count = Math.min(6, level + 1);
+        return Array.from({ length: count }, (_, index) => {
+          const angle = elapsed * 1.8 + Math.PI * 2 * index / count;
+          return { x: player.x + Math.cos(angle) * 48, y: player.y + Math.sin(angle) * 48 };
+        });
+      }
+
       function update(dt) {
         elapsed += dt;
         spawnTimer -= dt;
         if (spawnTimer <= 0) {
           spawnEnemy();
           spawnTimer = Math.max(.42, 1.55 - elapsed * .009);
+        }
+        const frostLevel = abilityLevel("frost");
+        if (frostLevel && elapsed >= nextFrostAt) {
+          for (const enemy of enemies) {
+            enemy.frozenUntil = elapsed + 1.5 + frostLevel * .35;
+            burst(enemy.x, enemy.y, "#9cecff");
+          }
+          nextFrostAt = elapsed + Math.max(6, 10 - frostLevel);
         }
         let dx = 0, dy = 0;
         if (keys.has("a") || keys.has("arrowleft") || touchDirections.has("left")) dx--;
@@ -317,44 +425,74 @@
         if (keys.has("s") || keys.has("arrowdown") || touchDirections.has("down")) dy++;
         if (dx || dy) {
           const length = Math.hypot(dx, dy);
-          player.x += dx / length * player.speed * dt;
-          player.y += dy / length * player.speed * dt;
+          const nextX = Math.max(player.radius, Math.min(width - player.radius, player.x + dx / length * player.speed * dt));
+          const nextY = Math.max(88, Math.min(height - 80, player.y + dy / length * player.speed * dt));
+          if (!hitsObstacle(nextX, player.y, player.radius)) player.x = nextX;
+          if (!hitsObstacle(player.x, nextY, player.radius)) player.y = nextY;
         }
-        player.x = Math.max(player.radius, Math.min(width - player.radius, player.x));
-        player.y = Math.max(88, Math.min(height - 80, player.y));
         if (pointer.active) player.angle = Math.atan2(pointer.y - player.y, pointer.x - player.x);
         player.invulnerable = Math.max(0, player.invulnerable - dt);
 
+        for (const orbital of getOrbitalPositions()) {
+          for (const enemy of enemies) {
+            if (!enemy.dead && elapsed >= enemy.orbitalHitUntil && Math.hypot(orbital.x - enemy.x, orbital.y - enemy.y) < enemy.radius + 9) {
+              enemy.orbitalHitUntil = elapsed + .55;
+              damageEnemy(enemy);
+              if (!running) break;
+            }
+          }
+          if (!running) break;
+        }
+        if (!running) return;
+
         shootTimer -= dt;
         if (shootTimer <= 0) {
-          shoot(player.x + Math.cos(player.angle) * 22, player.y + Math.sin(player.angle) * 22, player.angle, true);
-          shootTimer = upgrades.shotInterval;
+          const scatterLevel = abilityLevel("scatter");
+          const bulletCount = scatterLevel ? Math.min(3 + (scatterLevel - 1) * 2, 7) : 1;
+          for (let index = 0; index < bulletCount; index++) {
+            const offset = (index - (bulletCount - 1) / 2) * .16;
+            const angle = player.angle + offset;
+            shoot(player.x + Math.cos(angle) * 22, player.y + Math.sin(angle) * 22, angle, true);
+          }
+          shootTimer = .19;
         }
 
         for (const enemy of enemies) {
           const angle = Math.atan2(player.y - enemy.y, player.x - enemy.x);
           const distance = Math.hypot(player.x - enemy.x, player.y - enemy.y);
-          if (distance > 50) { enemy.x += Math.cos(angle) * enemy.speed * dt; enemy.y += Math.sin(angle) * enemy.speed * dt; }
-          enemy.shoot -= dt;
-          if (enemy.shoot <= 0 && distance < Math.min(width, height) * .8) {
-            shoot(enemy.x, enemy.y, angle, false);
-            enemy.shoot = 1.6 + Math.random() * 1.2;
+          if (enemy.frozenUntil <= elapsed) {
+            if (distance > 50) {
+              const nextX = enemy.x + Math.cos(angle) * enemy.speed * dt;
+              const nextY = enemy.y + Math.sin(angle) * enemy.speed * dt;
+              if (!hitsObstacle(nextX, enemy.y, enemy.radius)) enemy.x = nextX;
+              if (!hitsObstacle(enemy.x, nextY, enemy.radius)) enemy.y = nextY;
+            }
+            enemy.shoot -= dt;
+            if (enemy.shoot <= 0 && distance < Math.min(width, height) * .8) {
+              shoot(enemy.x, enemy.y, angle, false);
+              enemy.shoot = 1.6 + Math.random() * 1.2;
+            }
           }
           if (distance < player.radius + enemy.radius && player.invulnerable <= 0) hurtPlayer();
+          if (!running) break;
         }
         for (const shot of shots) {
           shot.x += shot.vx * dt; shot.y += shot.vy * dt; shot.life -= dt;
+          if (obstacles.some((obstacle) => Math.hypot(shot.x - obstacle.x, shot.y - obstacle.y) < shot.radius + obstacle.radius)) {
+            shot.life = 0;
+          }
+          if (shot.life <= 0) continue;
           if (shot.friendly) {
             for (const enemy of enemies) {
-              if (Math.hypot(shot.x - enemy.x, shot.y - enemy.y) < shot.radius + enemy.radius) {
-                shot.life = 0; enemy.health--;
-                if (enemy.health <= 0) {
-                  enemy.dead = true; score++; burst(enemy.x, enemy.y, enemy.color);
-                  if (running && score >= nextUpgradeAt) {
-                    nextUpgradeAt += 5;
-                    showUpgradeChoices();
-                  }
+              if (!enemy.dead && !shot.hitEnemies.has(enemy) && Math.hypot(shot.x - enemy.x, shot.y - enemy.y) < shot.radius + enemy.radius) {
+                shot.hitEnemies.add(enemy);
+                damageEnemy(enemy);
+                if (abilityLevel("explosive") && running) explode(enemy.x, enemy.y, enemy);
+                if (shot.pierces > 0 && running) {
+                  shot.pierces--;
+                  continue;
                 }
+                shot.life = 0;
                 break;
               }
             }
@@ -367,17 +505,25 @@
           particle.x += particle.vx * dt; particle.y += particle.vy * dt;
           particle.vx *= .96; particle.vy *= .96; particle.life -= dt;
         }
+        for (const explosion of explosions) explosion.life -= dt;
         for (let i = enemies.length - 1; i >= 0; i--) if (enemies[i].dead) enemies.splice(i, 1);
         for (let i = shots.length - 1; i >= 0; i--) {
           const s = shots[i];
           if (s.life <= 0 || s.x < -30 || s.x > width + 30 || s.y < -30 || s.y > height + 30) shots.splice(i, 1);
         }
         for (let i = particles.length - 1; i >= 0; i--) if (particles[i].life <= 0) particles.splice(i, 1);
-        scoreText.textContent = String(score);
-        healthText.textContent = "❤️".repeat(Math.max(0, player.health)) || "💔";
+        for (let i = explosions.length - 1; i >= 0; i--) if (explosions[i].life <= 0) explosions.splice(i, 1);
+        updateHud();
       }
 
       function hurtPlayer() {
+        if (shieldCharges > 0) {
+          shieldCharges--;
+          player.invulnerable = 1.15;
+          burst(player.x, player.y, "#78dcff");
+          updateHud();
+          return;
+        }
         player.health--;
         player.invulnerable = 1.15;
         burst(player.x, player.y, "#b58b58");
@@ -397,8 +543,38 @@
         document.querySelector("#overlayTitle").textContent = "能力アップ！";
         document.querySelector("#overlayText").textContent = `${score}体撃破！能力を1つ選ぼう。`;
         document.querySelector("#start").hidden = true;
-        document.querySelector("#abilities").hidden = false;
+        const container = document.querySelector("#abilities");
+        container.replaceChildren();
+        const choices = [...abilityOptions];
+        for (let index = choices.length - 1; index > 0; index--) {
+          const other = Math.floor(Math.random() * (index + 1));
+          [choices[index], choices[other]] = [choices[other], choices[index]];
+        }
+        for (const choice of choices.slice(0, 3)) {
+          const button = document.createElement("button");
+          button.className = "ability";
+          button.type = "button";
+          const title = document.createElement("strong");
+          title.textContent = `${choice.icon} ${choice.name} Lv.${abilityLevel(choice.id) + 1}`;
+          const description = document.createElement("span");
+          description.textContent = choice.description;
+          button.append(title, description);
+          button.addEventListener("click", () => chooseAbility(choice.id));
+          container.append(button);
+        }
+        container.hidden = false;
         overlay.hidden = false;
+      }
+
+      function chooseAbility(id) {
+        abilityLevels.set(id, abilityLevel(id) + 1);
+        if (id === "shield") shieldCharges++;
+        if (id === "frost" && nextFrostAt === Infinity) nextFrostAt = elapsed + 1;
+        document.querySelector("#abilities").hidden = true;
+        overlay.hidden = true;
+        updateHud();
+        running = true;
+        previous = performance.now();
       }
 
       function render() {
@@ -408,10 +584,24 @@
         const grid = 42;
         for (let x = 0; x < width; x += grid) { ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x, height); ctx.stroke(); }
         for (let y = 0; y < height; y += grid) { ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(width, y); ctx.stroke(); }
+        for (const obstacle of obstacles) drawObstacle(obstacle);
+        for (const explosion of explosions) {
+          const progress = 1 - explosion.life / .35;
+          ctx.strokeStyle = `rgba(255, 209, 119, ${explosion.life / .35})`;
+          ctx.lineWidth = 5;
+          ctx.beginPath();
+          ctx.arc(explosion.x, explosion.y, explosion.radius * progress, 0, Math.PI * 2);
+          ctx.stroke();
+        }
         for (const shot of shots) {
           drawPoop(shot.x, shot.y, shot.radius, shot.friendly ? "#b97d49" : "#ff7487", Math.atan2(shot.vy, shot.vx), false);
         }
-        for (const enemy of enemies) drawPoop(enemy.x, enemy.y, enemy.radius, enemy.color, Math.atan2(player.y - enemy.y, player.x - enemy.x), false);
+        for (const enemy of enemies) {
+          if (!enemy.dead) {
+            drawPoop(enemy.x, enemy.y, enemy.radius, enemy.frozenUntil > elapsed ? "#75d5f7" : enemy.color, Math.atan2(player.y - enemy.y, player.x - enemy.x), false);
+          }
+        }
+        for (const orbital of getOrbitalPositions()) drawPoop(orbital.x, orbital.y, 9, "#d5a35d", elapsed * 1.8, false);
         for (const particle of particles) {
           ctx.globalAlpha = Math.max(0, particle.life * 1.5);
           ctx.fillStyle = particle.color;
@@ -431,33 +621,22 @@
       requestAnimationFrame(frame);
 
       document.querySelector("#start").addEventListener("click", () => {
-        enemies.length = 0; shots.length = 0; particles.length = 0;
+        enemies.length = 0; shots.length = 0; particles.length = 0; explosions.length = 0;
+        obstacles.length = 0;
+        abilityLevels.clear();
+        shieldCharges = 0; nextFrostAt = Infinity;
         score = 0; elapsed = 0; spawnTimer = 0; shootTimer = 0;
         nextUpgradeAt = 5;
-        upgrades.shotInterval = .19; upgrades.projectileRadius = 10;
         player.health = 5; player.speed = 245; player.invulnerable = 0; player.x = width / 2; player.y = height * .58;
-        scoreText.textContent = "0"; healthText.textContent = "❤️❤️❤️❤️❤️";
+        player.angle = -Math.PI / 2; pointer.active = false;
+        createObstacles();
+        updateHud();
         document.querySelector("#overlayTitle").textContent = "うんちガンファイト";
         document.querySelector("#overlayText").innerHTML = "茶色のうんちを操作して、カラフルな敵をやっつけよう！<br>敵の弾と体当たりに気をつけてね。";
         document.querySelector("#start").textContent = "ゲームスタート";
         document.querySelector("#start").hidden = false;
         document.querySelector("#abilities").hidden = true;
         overlay.hidden = true; running = true; previous = performance.now();
-      });
-      document.querySelectorAll("[data-upgrade]").forEach((button) => {
-        button.addEventListener("click", () => {
-          if (button.dataset.upgrade === "rapid") {
-            upgrades.shotInterval = Math.max(.07, upgrades.shotInterval * .8);
-          } else if (button.dataset.upgrade === "large") {
-            upgrades.projectileRadius += 3;
-          } else if (button.dataset.upgrade === "speed") {
-            player.speed *= 1.2;
-          }
-          document.querySelector("#abilities").hidden = true;
-          overlay.hidden = true;
-          running = true;
-          previous = performance.now();
-        });
       });
       window.addEventListener("keydown", (event) => {
         const key = event.key.toLowerCase();
