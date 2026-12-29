@@ -79,15 +79,32 @@
     .left { grid-area: 2 / 1; }
     .down { grid-area: 2 / 2; }
     .right { grid-area: 2 / 3; }
-    .fire {
-      width: clamp(78px, 19vw, 100px);
-      height: clamp(78px, 19vw, 100px);
+    .aim-stick {
+      position: relative;
+      width: clamp(78px, 19vw, 94px);
+      height: clamp(78px, 19vw, 94px);
       border: 2px solid #ffd177a6;
       border-radius: 50%;
-      background: #9a543bcc;
-      font-size: clamp(.9rem, 3vw, 1.1rem);
-      font-weight: 800;
+      background: #292332c9;
       box-shadow: 0 0 25px #ff9e4644;
+      touch-action: none;
+      cursor: crosshair;
+    }
+    .aim-knob {
+      position: absolute;
+      top: 50%;
+      left: 50%;
+      display: grid;
+      place-items: center;
+      width: 38px;
+      height: 38px;
+      border: 1px solid #ffffff70;
+      border-radius: 50%;
+      background: #e78359;
+      color: #21131c;
+      font-size: 1.2rem;
+      transform: translate(calc(-50% + var(--aim-x, 0px)), calc(-50% + var(--aim-y, 0px)));
+      pointer-events: none;
     }
     .overlay {
       position: absolute;
@@ -122,15 +139,30 @@
       cursor: pointer;
     }
     .start:active { transform: scale(.98); }
+    .abilities { display: grid; gap: 9px; }
+    .ability {
+      display: grid;
+      gap: 3px;
+      width: 100%;
+      padding: 11px 14px;
+      border: 1px solid #ffffff35;
+      border-radius: 14px;
+      background: #302638;
+      text-align: left;
+      cursor: pointer;
+    }
+    .ability:hover { border-color: #ffd177; background: #403044; }
+    .ability strong { color: #ffd177; }
+    .ability span { color: #d4c8d7; font-size: .84rem; }
     [hidden] { display: none !important; }
     @media (pointer: fine) {
       .controls { opacity: .38; }
       .controls:hover { opacity: 1; }
-      .hint::after { content: " · マウスで照準／クリックで発射"; }
+      .hint::after { content: " · マウスで狙う（弾は自動発射）"; }
     }
     @media (max-width: 600px) {
       .game { min-height: 500px; }
-      .hint::after { content: " · 下のボタンで移動・発射"; }
+      .hint::after { content: " · 右のスティックで照準／弾は自動発射"; }
       .controls { padding-left: 14px; padding-right: 18px; }
       .pad { grid-template: repeat(2, 48px) / repeat(3, 48px); gap: 4px; }
       .control { width: 48px; height: 48px; border-radius: 15px; }
@@ -139,7 +171,8 @@
       .controls { padding-top: 8px; padding-bottom: 10px; }
       .pad { grid-template: repeat(2, 44px) / repeat(3, 44px); }
       .control { width: 44px; height: 44px; }
-      .fire { width: 68px; height: 68px; }
+      .aim-stick { width: 68px; height: 68px; }
+      .aim-knob { width: 32px; height: 32px; }
     }
   </style>
 </head>
@@ -163,13 +196,29 @@
         <button class="control down" data-dir="down" aria-label="下へ">▼</button>
         <button class="control right" data-dir="right" aria-label="右へ">▶</button>
       </div>
-      <button class="control fire" id="fire" aria-label="発射">💩<br>発射</button>
+      <button class="control aim-stick" id="aimStick" aria-label="照準スティック">
+        <span class="aim-knob" id="aimKnob" aria-hidden="true">◎</span>
+      </button>
     </div>
     <section class="overlay" id="overlay">
       <div class="card">
         <h2 id="overlayTitle">うんちガンファイト</h2>
         <p id="overlayText">茶色のうんちを操作して、カラフルな敵をやっつけよう！<br>敵の弾と体当たりに気をつけてね。</p>
         <button class="start" id="start">ゲームスタート</button>
+        <div class="abilities" id="abilities" hidden>
+          <button class="ability" data-upgrade="rapid">
+            <strong>⚡ 連射アップ</strong>
+            <span>弾の発射間隔が短くなる</span>
+          </button>
+          <button class="ability" data-upgrade="large">
+            <strong>💩 特大うんち弾</strong>
+            <span>自分の弾がさらに大きくなる</span>
+          </button>
+          <button class="ability" data-upgrade="speed">
+            <strong>👟 高速移動</strong>
+            <span>移動速度が上がる</span>
+          </button>
+        </div>
       </div>
     </section>
   </main>
@@ -184,11 +233,14 @@
       const keys = new Set();
       const touchDirections = new Set();
       const player = { x: 0, y: 0, radius: 19, speed: 245, health: 5, angle: -Math.PI / 2, invulnerable: 0 };
+      const upgrades = { shotInterval: .19, projectileRadius: 10 };
       const enemies = [];
       const shots = [];
       const particles = [];
       let width = 0, height = 0, score = 0, elapsed = 0, spawnTimer = 0, shootTimer = 0;
+      let nextUpgradeAt = 5;
       let running = false, previous = 0, pointer = { x: 0, y: 0, active: false };
+      let activeAimPointerId = null;
 
       function resize() {
         const bounds = game.getBoundingClientRect();
@@ -241,16 +293,7 @@
 
       function shoot(x, y, angle, friendly) {
         const speed = friendly ? 500 : 185;
-        shots.push({ x, y, vx: Math.cos(angle) * speed, vy: Math.sin(angle) * speed, friendly, life: 2.2, radius: friendly ? 7 : 6 });
-      }
-
-      function aimAtNearest() {
-        let target = null, nearest = Infinity;
-        for (const enemy of enemies) {
-          const distance = Math.hypot(enemy.x - player.x, enemy.y - player.y);
-          if (distance < nearest) { nearest = distance; target = enemy; }
-        }
-        if (target) player.angle = Math.atan2(target.y - player.y, target.x - player.x);
+        shots.push({ x, y, vx: Math.cos(angle) * speed, vy: Math.sin(angle) * speed, friendly, life: 2.2, radius: friendly ? upgrades.projectileRadius : 6 });
       }
 
       function burst(x, y, color) {
@@ -280,14 +323,12 @@
         player.x = Math.max(player.radius, Math.min(width - player.radius, player.x));
         player.y = Math.max(88, Math.min(height - 80, player.y));
         if (pointer.active) player.angle = Math.atan2(pointer.y - player.y, pointer.x - player.x);
-        else if (touchDirections.size && !pointer.active) aimAtNearest();
         player.invulnerable = Math.max(0, player.invulnerable - dt);
 
         shootTimer -= dt;
-        if ((keys.has(" ") || touchDirections.has("fire") || pointer.shooting) && shootTimer <= 0) {
-          if (!pointer.active) aimAtNearest();
+        if (shootTimer <= 0) {
           shoot(player.x + Math.cos(player.angle) * 22, player.y + Math.sin(player.angle) * 22, player.angle, true);
-          shootTimer = .19;
+          shootTimer = upgrades.shotInterval;
         }
 
         for (const enemy of enemies) {
@@ -307,13 +348,20 @@
             for (const enemy of enemies) {
               if (Math.hypot(shot.x - enemy.x, shot.y - enemy.y) < shot.radius + enemy.radius) {
                 shot.life = 0; enemy.health--;
-                if (enemy.health <= 0) { enemy.dead = true; score++; burst(enemy.x, enemy.y, enemy.color); }
+                if (enemy.health <= 0) {
+                  enemy.dead = true; score++; burst(enemy.x, enemy.y, enemy.color);
+                  if (running && score >= nextUpgradeAt) {
+                    nextUpgradeAt += 5;
+                    showUpgradeChoices();
+                  }
+                }
                 break;
               }
             }
           } else if (Math.hypot(shot.x - player.x, shot.y - player.y) < shot.radius + player.radius && player.invulnerable <= 0) {
             shot.life = 0; hurtPlayer();
           }
+          if (!running) break;
         }
         for (const particle of particles) {
           particle.x += particle.vx * dt; particle.y += particle.vy * dt;
@@ -338,8 +386,19 @@
           document.querySelector("#overlayTitle").textContent = "ゲームオーバー";
           document.querySelector("#overlayText").innerHTML = `スコア: <strong>${score}</strong><br>もう一度チャレンジしよう！`;
           document.querySelector("#start").textContent = "もう一度遊ぶ";
+          document.querySelector("#start").hidden = false;
+          document.querySelector("#abilities").hidden = true;
           overlay.hidden = false;
         }
+      }
+
+      function showUpgradeChoices() {
+        running = false;
+        document.querySelector("#overlayTitle").textContent = "能力アップ！";
+        document.querySelector("#overlayText").textContent = `${score}体撃破！能力を1つ選ぼう。`;
+        document.querySelector("#start").hidden = true;
+        document.querySelector("#abilities").hidden = false;
+        overlay.hidden = false;
       }
 
       function render() {
@@ -374,9 +433,31 @@
       document.querySelector("#start").addEventListener("click", () => {
         enemies.length = 0; shots.length = 0; particles.length = 0;
         score = 0; elapsed = 0; spawnTimer = 0; shootTimer = 0;
-        player.health = 5; player.invulnerable = 0; player.x = width / 2; player.y = height * .58;
+        nextUpgradeAt = 5;
+        upgrades.shotInterval = .19; upgrades.projectileRadius = 10;
+        player.health = 5; player.speed = 245; player.invulnerable = 0; player.x = width / 2; player.y = height * .58;
         scoreText.textContent = "0"; healthText.textContent = "❤️❤️❤️❤️❤️";
+        document.querySelector("#overlayTitle").textContent = "うんちガンファイト";
+        document.querySelector("#overlayText").innerHTML = "茶色のうんちを操作して、カラフルな敵をやっつけよう！<br>敵の弾と体当たりに気をつけてね。";
+        document.querySelector("#start").textContent = "ゲームスタート";
+        document.querySelector("#start").hidden = false;
+        document.querySelector("#abilities").hidden = true;
         overlay.hidden = true; running = true; previous = performance.now();
+      });
+      document.querySelectorAll("[data-upgrade]").forEach((button) => {
+        button.addEventListener("click", () => {
+          if (button.dataset.upgrade === "rapid") {
+            upgrades.shotInterval = Math.max(.07, upgrades.shotInterval * .8);
+          } else if (button.dataset.upgrade === "large") {
+            upgrades.projectileRadius += 3;
+          } else if (button.dataset.upgrade === "speed") {
+            player.speed *= 1.2;
+          }
+          document.querySelector("#abilities").hidden = true;
+          overlay.hidden = true;
+          running = true;
+          previous = performance.now();
+        });
       });
       window.addEventListener("keydown", (event) => {
         const key = event.key.toLowerCase();
@@ -384,7 +465,7 @@
         keys.add(key);
       });
       window.addEventListener("keyup", (event) => keys.delete(event.key.toLowerCase()));
-      window.addEventListener("blur", () => { keys.clear(); touchDirections.clear(); pointer.shooting = false; });
+      window.addEventListener("blur", () => { keys.clear(); touchDirections.clear(); });
       canvas.addEventListener("pointermove", (event) => {
         if (event.pointerType === "mouse") {
           const rect = canvas.getBoundingClientRect();
@@ -392,14 +473,6 @@
         }
       });
       canvas.addEventListener("pointerleave", (event) => { if (event.pointerType === "mouse") pointer.active = false; });
-      canvas.addEventListener("pointerdown", (event) => {
-        if (event.pointerType === "mouse" && event.button === 0) {
-          pointer.shooting = true;
-          const rect = canvas.getBoundingClientRect();
-          pointer.x = event.clientX - rect.left; pointer.y = event.clientY - rect.top; pointer.active = true;
-        }
-      });
-      window.addEventListener("pointerup", () => { pointer.shooting = false; });
       document.querySelectorAll("[data-dir]").forEach((button) => {
         const dir = button.dataset.dir;
         const release = () => { touchDirections.delete(dir); button.classList.remove("pressed"); };
@@ -411,15 +484,42 @@
         button.addEventListener("pointercancel", release);
         button.addEventListener("lostpointercapture", release);
       });
-      const fire = document.querySelector("#fire");
-      const releaseFire = () => { touchDirections.delete("fire"); fire.classList.remove("pressed"); };
-      fire.addEventListener("pointerdown", (event) => {
-        event.preventDefault(); fire.setPointerCapture(event.pointerId);
-        touchDirections.add("fire"); fire.classList.add("pressed");
+      const aimStick = document.querySelector("#aimStick");
+      const aimKnob = document.querySelector("#aimKnob");
+      function updateAim(event) {
+        const bounds = aimStick.getBoundingClientRect();
+        const centerX = bounds.left + bounds.width / 2;
+        const centerY = bounds.top + bounds.height / 2;
+        const offsetX = event.clientX - centerX;
+        const offsetY = event.clientY - centerY;
+        const distance = Math.hypot(offsetX, offsetY);
+        const limit = bounds.width * .28;
+        if (distance > 2) player.angle = Math.atan2(offsetY, offsetX);
+        const scale = distance > limit ? limit / distance : 1;
+        aimKnob.style.setProperty("--aim-x", `${offsetX * scale}px`);
+        aimKnob.style.setProperty("--aim-y", `${offsetY * scale}px`);
+      }
+      const centerAimKnob = () => {
+        aimKnob.style.setProperty("--aim-x", "0px");
+        aimKnob.style.setProperty("--aim-y", "0px");
+      };
+      aimStick.addEventListener("pointerdown", (event) => {
+        event.preventDefault();
+        activeAimPointerId = event.pointerId;
+        aimStick.classList.add("pressed");
+        updateAim(event);
       });
-      fire.addEventListener("pointerup", releaseFire);
-      fire.addEventListener("pointercancel", releaseFire);
-      fire.addEventListener("lostpointercapture", releaseFire);
+      window.addEventListener("pointermove", (event) => {
+        if (event.pointerId === activeAimPointerId) updateAim(event);
+      });
+      function releaseAim(event) {
+        if (event.pointerId !== activeAimPointerId) return;
+        activeAimPointerId = null;
+        aimStick.classList.remove("pressed");
+        centerAimKnob();
+      }
+      window.addEventListener("pointerup", releaseAim);
+      window.addEventListener("pointercancel", releaseAim);
     })();
   </script>
 </body>

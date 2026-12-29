@@ -1,7 +1,6 @@
 from pathlib import Path
 
 import streamlit as st
-import streamlit.components.v1 as components
 
 
 st.set_page_config(
@@ -43,8 +42,8 @@ st.markdown(
     unsafe_allow_html=True,
 )
 
-components.html(
-    (Path(__file__).parent / "game.html").read_text(encoding="utf-8"),
+st.iframe(
+    Path(__file__).parent / "game.html",
     height=860,
-    scrolling=False,
+    alt="うんちガンファイトのゲーム画面",
 )
