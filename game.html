@@ -243,6 +243,7 @@
       const obstacles = [];
       const explosions = [];
       const bossAlert = document.querySelector("#bossAlert");
+      const gameStateKey = "gunfight-session-v2";
       const abilityOptions = [
         { id: "scatter", icon: "🔱", name: "拡散うんち弾", description: "弾を扇状に3発まとめて発射" },
         { id: "piercing", icon: "🪡", name: "貫通うんち弾", description: "敵をすり抜け、後ろの敵にも命中" },
@@ -253,6 +254,8 @@
       ];
       let width = 0, height = 0, score = 0, elapsed = 0, spawnTimer = 0, shootTimer = 0;
       let nextUpgradeAt = 5, nextFrostAt = Infinity, nextBossAt = 25, shieldCharges = 0, bossAlertTimer = 0;
+      let gameMode = "ready", pendingAbilityIds = [], lastSavedElapsed = 0, storageAvailable = true;
+      let spawnSides = [];
       let running = false, previous = 0, pointer = { x: 0, y: 0, active: false };
       let activeAimPointerId = null;
 
@@ -363,22 +366,66 @@
         ctx.restore();
       }
 
+      function nextSpawnSide() {
+        if (!spawnSides.length) {
+          spawnSides = [0, 1, 2, 3];
+          for (let index = spawnSides.length - 1; index > 0; index--) {
+            const other = Math.floor(Math.random() * (index + 1));
+            [spawnSides[index], spawnSides[other]] = [spawnSides[other], spawnSides[index]];
+          }
+        }
+        return spawnSides.pop();
+      }
+
       function spawnEnemy() {
-        const side = Math.floor(Math.random() * 4);
+        const side = nextSpawnSide();
         const margin = 28;
         const x = side === 0 ? -margin : side === 1 ? width + margin : Math.random() * width;
         const y = side === 2 ? -margin : side === 3 ? height + margin : 95 + Math.random() * Math.max(30, height - 210);
-        enemies.push({ x, y, radius: 15 + Math.random() * 5, speed: 40 + Math.min(elapsed * .65, 55), color: ["#e76f80", "#7c9cf0", "#9bcb73", "#c07be0"][Math.floor(Math.random() * 4)], shoot: 1.1 + Math.random() * 1.7, health: 2, frozenUntil: 0, orbitalHitUntil: 0 });
+        const healer = Math.random() < .04;
+        const baseSpeed = 40 + Math.min(elapsed * .65, 55);
+        let type = "normal", radius = 15 + Math.random() * 5, speed = baseSpeed, health = 2;
+        let color = ["#e76f80", "#7c9cf0", "#9bcb73", "#c07be0"][Math.floor(Math.random() * 4)];
+        let shoot = 1.1 + Math.random() * 1.7, shotSpeed = 185;
+        if (healer) {
+          type = "healer";
+          color = "#62d990";
+        } else {
+          const variant = Math.random();
+          if (variant < .2) {
+            type = "runner";
+            radius = 14;
+            speed = baseSpeed * 1.75;
+            health = 1;
+            color = "#f6b44b";
+            shoot = 2.2 + Math.random();
+          } else if (variant < .34) {
+            type = "tank";
+            radius = 24;
+            speed = baseSpeed * .55;
+            health = 5;
+            color = "#bd667a";
+            shoot = 2 + Math.random() * 1.2;
+          } else if (variant < .52) {
+            type = "sniper";
+            radius = 15;
+            speed = baseSpeed * .55;
+            color = "#65aaf2";
+            shoot = .9 + Math.random() * .45;
+            shotSpeed = 250;
+          }
+        }
+        enemies.push({ x, y, type, radius, speed, health, color, healer, shoot, shotSpeed, frozenUntil: 0, orbitalHitUntil: 0 });
       }
 
       function spawnBoss() {
-        const side = Math.floor(Math.random() * 4);
+        const side = nextSpawnSide();
         const margin = 42;
         const x = side === 0 ? -margin : side === 1 ? width + margin : Math.random() * width;
         const y = side === 2 ? -margin : side === 3 ? height + margin : 100 + Math.random() * Math.max(30, height - 220);
         const health = 24 + Math.floor(elapsed / 45) * 8;
         enemies.push({
-          x, y, boss: true, radius: 32, speed: 30 + Math.min(elapsed * .12, 15),
+          x, y, type: "boss", boss: true, radius: 32, speed: 30 + Math.min(elapsed * .12, 15),
           color: "#d49a46", shoot: .9, health, maxHealth: health, frozenUntil: 0, orbitalHitUntil: 0,
         });
         bossAlert.hidden = false;
@@ -388,6 +435,18 @@
       function drawEnemy(enemy) {
         const color = enemy.frozenUntil > elapsed ? "#75d5f7" : enemy.color;
         drawPoop(enemy.x, enemy.y, enemy.radius, color, Math.atan2(player.y - enemy.y, player.x - enemy.x), false);
+        if (enemy.healer) {
+          ctx.fillStyle = "#d9ffb5";
+          ctx.font = "900 16px sans-serif";
+          ctx.textAlign = "center";
+          ctx.fillText("+", enemy.x, enemy.y - enemy.radius - 5);
+        } else if (enemy.type === "runner" || enemy.type === "tank" || enemy.type === "sniper") {
+          const mark = enemy.type === "runner" ? "速" : enemy.type === "tank" ? "硬" : "狙";
+          ctx.fillStyle = "#fff4dc";
+          ctx.font = "900 11px sans-serif";
+          ctx.textAlign = "center";
+          ctx.fillText(mark, enemy.x, enemy.y - enemy.radius - 5);
+        }
         if (!enemy.boss) return;
         const barWidth = enemy.radius * 2;
         const barY = enemy.y - enemy.radius - 17;
@@ -404,8 +463,7 @@
         ctx.fillText("BOSS", enemy.x, barY - 4);
       }
 
-      function shoot(x, y, angle, friendly) {
-        const speed = friendly ? 500 : 185;
+      function shoot(x, y, angle, friendly, speed = friendly ? 500 : 185) {
         shots.push({
           x, y, vx: Math.cos(angle) * speed, vy: Math.sin(angle) * speed,
           friendly, life: 2.2, radius: friendly ? 14 : 10,
@@ -426,12 +484,108 @@
         healthText.textContent = ("❤️".repeat(Math.max(0, player.health)) || "💔") + (shieldCharges ? ` 🛡️${shieldCharges}` : "");
       }
 
+      function saveGameState() {
+        if (!storageAvailable || gameMode === "ready") return;
+        const saved = {
+          version: 2, mode: gameMode, width, height, player: { ...player },
+          enemies: enemies.filter((enemy) => !enemy.dead).map((enemy) => ({ ...enemy })),
+          shots: shots.filter((shot) => shot.life > 0).map((shot) => ({ ...shot, hitEnemies: null })),
+          particles: particles.map((particle) => ({ ...particle })),
+          obstacles: obstacles.map((obstacle) => ({ ...obstacle })),
+          explosions: explosions.map((explosion) => ({ ...explosion })),
+          abilityLevels: [...abilityLevels.entries()], pendingAbilityIds: [...pendingAbilityIds], spawnSides: [...spawnSides],
+          score, elapsed, spawnTimer, shootTimer, nextUpgradeAt,
+          nextFrostAt: Number.isFinite(nextFrostAt) ? nextFrostAt : null,
+          nextBossAt, shieldCharges, bossAlertTimer,
+        };
+        try {
+          sessionStorage.setItem(gameStateKey, JSON.stringify(saved));
+        } catch (error) {
+          storageAvailable = false;
+          console.error("Unable to save game progress for this tab.", error);
+        }
+      }
+
+      function restoreGameState() {
+        let raw;
+        try {
+          raw = sessionStorage.getItem(gameStateKey);
+        } catch (error) {
+          storageAvailable = false;
+          console.error("Unable to read saved game progress for this tab.", error);
+          return;
+        }
+        if (!raw) return;
+
+        let saved;
+        try {
+          saved = JSON.parse(raw);
+        } catch (error) {
+          console.error("Ignoring invalid saved game progress.", error);
+          sessionStorage.removeItem(gameStateKey);
+          return;
+        }
+        if (!saved || saved.version !== 2 || !["playing", "upgrade", "gameover"].includes(saved.mode)
+          || !saved.player || !Number.isFinite(saved.player.x) || !Number.isFinite(saved.player.y)
+          || !Array.isArray(saved.enemies) || !Array.isArray(saved.shots)
+          || !Array.isArray(saved.particles) || !Array.isArray(saved.obstacles) || !Array.isArray(saved.explosions)
+          || !Array.isArray(saved.abilityLevels) || !Array.isArray(saved.pendingAbilityIds) || !Array.isArray(saved.spawnSides)
+          || (saved.mode === "upgrade" && saved.pendingAbilityIds.length === 0)
+          || !Number.isFinite(saved.score) || !Number.isFinite(saved.elapsed)
+          || !Number.isFinite(saved.width) || saved.width <= 0 || !Number.isFinite(saved.height) || saved.height <= 0) {
+          console.error("Ignoring unsupported or incomplete saved game progress.");
+          sessionStorage.removeItem(gameStateKey);
+          return;
+        }
+
+        const scaleX = width / saved.width, scaleY = height / saved.height;
+        Object.assign(player, saved.player, { x: saved.player.x * scaleX, y: saved.player.y * scaleY });
+        player.x = Math.max(player.radius, Math.min(width - player.radius, player.x));
+        player.y = Math.max(100, Math.min(height - 105, player.y));
+        enemies.push(...saved.enemies.map((enemy) => ({ ...enemy, x: enemy.x * scaleX, y: enemy.y * scaleY })));
+        shots.push(...saved.shots.map((shot) => ({
+          ...shot, x: shot.x * scaleX, y: shot.y * scaleY, hitEnemies: shot.friendly ? new Set() : null,
+        })));
+        particles.push(...saved.particles.map((particle) => ({ ...particle, x: particle.x * scaleX, y: particle.y * scaleY })));
+        obstacles.push(...saved.obstacles.map((obstacle) => ({ ...obstacle, x: obstacle.x * scaleX, y: obstacle.y * scaleY })));
+        explosions.push(...saved.explosions.map((explosion) => ({ ...explosion, x: explosion.x * scaleX, y: explosion.y * scaleY })));
+        abilityLevels.clear();
+        for (const [id, level] of saved.abilityLevels) abilityLevels.set(id, level);
+        pendingAbilityIds = saved.pendingAbilityIds;
+        spawnSides = saved.spawnSides;
+        score = saved.score; elapsed = saved.elapsed; spawnTimer = saved.spawnTimer; shootTimer = saved.shootTimer;
+        nextUpgradeAt = saved.nextUpgradeAt;
+        nextFrostAt = Number.isFinite(saved.nextFrostAt) ? saved.nextFrostAt : Infinity;
+        nextBossAt = saved.nextBossAt; shieldCharges = saved.shieldCharges; bossAlertTimer = saved.bossAlertTimer;
+        gameMode = saved.mode;
+        lastSavedElapsed = elapsed;
+        bossAlert.hidden = bossAlertTimer <= 0;
+        updateHud();
+
+        if (gameMode === "upgrade") {
+          showUpgradeChoices(pendingAbilityIds);
+        } else if (gameMode === "gameover") {
+          document.querySelector("#overlayTitle").textContent = "ゲームオーバー";
+          document.querySelector("#overlayText").innerHTML = `スコア: <strong>${score}</strong><br>もう一度チャレンジしよう！`;
+          document.querySelector("#start").textContent = "もう一度遊ぶ";
+          document.querySelector("#start").hidden = false;
+          document.querySelector("#abilities").hidden = true;
+          overlay.hidden = false;
+        } else {
+          running = true;
+          previous = performance.now();
+          document.querySelector("#start").hidden = true;
+          overlay.hidden = true;
+        }
+      }
+
       function damageEnemy(enemy) {
         if (enemy.dead) return;
         enemy.health--;
         if (enemy.health <= 0) {
           enemy.dead = true;
           score++;
+          if (enemy.healer) player.health = Math.min(5, player.health + 1);
           burst(enemy.x, enemy.y, enemy.color);
           updateHud();
           if (running && score >= nextUpgradeAt) {
@@ -468,9 +622,9 @@
         elapsed += dt;
         spawnTimer -= dt;
         if (spawnTimer <= 0) {
-          const waveSize = Math.min(2, 1 + Math.floor(elapsed / 45));
+          const waveSize = Math.min(3, 1 + Math.floor(elapsed / 35));
           for (let index = 0; index < waveSize; index++) spawnEnemy();
-          spawnTimer = Math.max(.45, 1.5 - elapsed * .0085);
+          spawnTimer = Math.max(.55, 1.2 - elapsed * .0075);
         }
         if (elapsed >= nextBossAt && !enemies.some((enemy) => enemy.boss && !enemy.dead)) {
           spawnBoss();
@@ -531,9 +685,11 @@
           const angle = Math.atan2(player.y - enemy.y, player.x - enemy.x);
           const distance = Math.hypot(player.x - enemy.x, player.y - enemy.y);
           if (enemy.frozenUntil <= elapsed) {
-            if (distance > 50) {
-              const nextX = enemy.x + Math.cos(angle) * enemy.speed * dt;
-              const nextY = enemy.y + Math.sin(angle) * enemy.speed * dt;
+            const retreat = enemy.type === "sniper" && distance < 210;
+            if (distance > (enemy.type === "sniper" ? 260 : 50) || retreat) {
+              const direction = retreat ? -1 : 1;
+              const nextX = enemy.x + Math.cos(angle) * enemy.speed * dt * direction;
+              const nextY = enemy.y + Math.sin(angle) * enemy.speed * dt * direction;
               if (!hitsObstacle(nextX, enemy.y, enemy.radius)) enemy.x = nextX;
               if (!hitsObstacle(enemy.x, nextY, enemy.radius)) enemy.y = nextY;
             }
@@ -543,8 +699,8 @@
                 for (const offset of [-.24, 0, .24]) shoot(enemy.x, enemy.y, angle + offset, false);
                 enemy.shoot = .85 + Math.random() * .3;
               } else {
-                shoot(enemy.x, enemy.y, angle, false);
-                enemy.shoot = 1.6 + Math.random() * 1.2;
+                shoot(enemy.x, enemy.y, angle, false, enemy.shotSpeed);
+                enemy.shoot = enemy.type === "sniper" ? .9 + Math.random() * .45 : 1.6 + Math.random() * 1.2;
               }
             }
           }
@@ -553,9 +709,20 @@
         }
         for (const shot of shots) {
           shot.x += shot.vx * dt; shot.y += shot.vy * dt; shot.life -= dt;
-          if (hitsObstacle(shot.x, shot.y, shot.radius)) {
-            shot.life = 0;
+          if (hitsObstacle(shot.x, shot.y, shot.radius)) shot.life = 0;
+        }
+        for (const playerShot of shots) {
+          if (!playerShot.friendly || playerShot.life <= 0) continue;
+          for (const enemyShot of shots) {
+            if (enemyShot.friendly || enemyShot.life <= 0) continue;
+            if (Math.hypot(playerShot.x - enemyShot.x, playerShot.y - enemyShot.y) < playerShot.radius + enemyShot.radius) {
+              playerShot.life = 0;
+              enemyShot.life = 0;
+              break;
+            }
           }
+        }
+        for (const shot of shots) {
           if (shot.life <= 0) continue;
           if (shot.friendly) {
             for (const enemy of enemies) {
@@ -604,28 +771,38 @@
         burst(player.x, player.y, "#b58b58");
         if (player.health <= 0) {
           running = false;
+          gameMode = "gameover";
           document.querySelector("#overlayTitle").textContent = "ゲームオーバー";
           document.querySelector("#overlayText").innerHTML = `スコア: <strong>${score}</strong><br>もう一度チャレンジしよう！`;
           document.querySelector("#start").textContent = "もう一度遊ぶ";
           document.querySelector("#start").hidden = false;
           document.querySelector("#abilities").hidden = true;
           overlay.hidden = false;
+          saveGameState();
         }
       }
 
-      function showUpgradeChoices() {
+      function showUpgradeChoices(restoreIds = null) {
         running = false;
+        gameMode = "upgrade";
         document.querySelector("#overlayTitle").textContent = "能力アップ！";
         document.querySelector("#overlayText").textContent = `${score}体撃破！能力を1つ選ぼう。`;
         document.querySelector("#start").hidden = true;
         const container = document.querySelector("#abilities");
         container.replaceChildren();
-        const choices = [...abilityOptions];
-        for (let index = choices.length - 1; index > 0; index--) {
-          const other = Math.floor(Math.random() * (index + 1));
-          [choices[index], choices[other]] = [choices[other], choices[index]];
+        let choices;
+        if (restoreIds) {
+          choices = restoreIds.map((id) => abilityOptions.find((choice) => choice.id === id)).filter(Boolean);
+        } else {
+          choices = [...abilityOptions];
+          for (let index = choices.length - 1; index > 0; index--) {
+            const other = Math.floor(Math.random() * (index + 1));
+            [choices[index], choices[other]] = [choices[other], choices[index]];
+          }
+          choices = choices.slice(0, 3);
         }
-        for (const choice of choices.slice(0, 3)) {
+        pendingAbilityIds = choices.map((choice) => choice.id);
+        for (const choice of choices) {
           const button = document.createElement("button");
           button.className = "ability";
           button.type = "button";
@@ -639,17 +816,21 @@
         }
         container.hidden = false;
         overlay.hidden = false;
+        saveGameState();
       }
 
       function chooseAbility(id) {
         abilityLevels.set(id, abilityLevel(id) + 1);
         if (id === "shield") shieldCharges++;
         if (id === "frost" && nextFrostAt === Infinity) nextFrostAt = elapsed + 1;
+        pendingAbilityIds = [];
+        gameMode = "playing";
         document.querySelector("#abilities").hidden = true;
         overlay.hidden = true;
         updateHud();
         running = true;
         previous = performance.now();
+        saveGameState();
       }
 
       function render() {
@@ -685,11 +866,16 @@
       function frame(time) {
         const dt = Math.min((time - previous) / 1000 || 0, .04);
         previous = time;
-        if (running) update(dt);
+        if (running) {
+          update(dt);
+          if (elapsed - lastSavedElapsed >= 1) {
+            lastSavedElapsed = elapsed;
+            saveGameState();
+          }
+        }
         render();
         requestAnimationFrame(frame);
       }
-      requestAnimationFrame(frame);
 
       document.querySelector("#start").addEventListener("click", () => {
         enemies.length = 0; shots.length = 0; particles.length = 0; explosions.length = 0;
@@ -699,6 +885,7 @@
         bossAlert.hidden = true;
         score = 0; elapsed = 0; spawnTimer = 0; shootTimer = 0;
         nextUpgradeAt = 5;
+        gameMode = "playing"; pendingAbilityIds = []; spawnSides = []; lastSavedElapsed = 0;
         player.health = 5; player.speed = 245; player.invulnerable = 0; player.x = width / 2; player.y = height * .58;
         player.angle = -Math.PI / 2; pointer.active = false;
         createObstacles();
@@ -709,6 +896,7 @@
         document.querySelector("#start").hidden = false;
         document.querySelector("#abilities").hidden = true;
         overlay.hidden = true; running = true; previous = performance.now();
+        saveGameState();
       });
       window.addEventListener("keydown", (event) => {
         const key = event.key.toLowerCase();
@@ -771,6 +959,9 @@
       }
       window.addEventListener("pointerup", releaseAim);
       window.addEventListener("pointercancel", releaseAim);
+      restoreGameState();
+      window.addEventListener("pagehide", saveGameState);
+      requestAnimationFrame(frame);
     })();
   </script>
 </body>
